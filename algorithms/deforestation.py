@@ -1,0 +1,104 @@
+"""Deforestation detection: Sentinel-2 NDVI change + Hansen validation."""
+
+from __future__ import annotations
+
+import ee
+
+from .common import fetch_png, make_aoi, new_report_meta, thumb_url
+from .legality import run_legality_check
+
+S2 = "COPERNICUS/S2_SR_HARMONIZED"
+HANSEN = "UMD/hansen/global_forest_change_2023_v1_11"
+SCALE = 20
+CLOUD_MAX = 20
+NDVI_THRESHOLD = -0.15
+BASELINE = ("2018-01-01", "2019-12-31")
+MONITOR = ("2023-01-01", "2024-12-31")
+
+
+def _mask_clouds(img: ee.Image) -> ee.Image:
+    qa = img.select("QA60")
+    ok = qa.bitwiseAnd(1 << 10).eq(0).And(qa.bitwiseAnd(1 << 11).eq(0))
+    return img.updateMask(ok).divide(10000).copyProperties(img, ["system:time_start"])
+
+
+def _add_ndvi(img: ee.Image) -> ee.Image:
+    return img.addBands(img.normalizedDifference(["B8", "B4"]).rename("NDVI"))
+
+
+def _composite(aoi: ee.Geometry, start: str, end: str) -> ee.Image:
+    col = (
+        ee.ImageCollection(S2)
+        .filterBounds(aoi)
+        .filterDate(start, end)
+        .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", CLOUD_MAX))
+    )
+    if col.size().getInfo() == 0:
+        raise ValueError(f"No Sentinel-2 imagery found for {start} to {end} in this area.")
+    return col.map(_mask_clouds).map(_add_ndvi).median().clip(aoi)
+
+
+def _detect(aoi: ee.Geometry) -> dict:
+    baseline = _composite(aoi, *BASELINE)
+    monitor = _composite(aoi, *MONITOR)
+
+    ndvi_diff = monitor.select("NDVI").subtract(baseline.select("NDVI"))
+    ndvi_loss = ndvi_diff.lt(NDVI_THRESHOLD).unmask(0).rename("ndvi")
+
+    hansen = ee.Image(HANSEN).clip(aoi)
+    loss_year = hansen.select("lossyear")
+    forest_2000 = hansen.select("treecover2000").gt(30)
+    hansen_loss = loss_year.gte(18).And(loss_year.lte(23)).And(forest_2000).unmask(0).rename("hansen")
+    confirmed = ndvi_loss.And(hansen_loss).unmask(0).rename("confirmed")
+
+    areas = (
+        ee.Image.cat([ndvi_loss, hansen_loss, confirmed])
+        .multiply(ee.Image.pixelArea())
+        .reduceRegion(
+            reducer=ee.Reducer.sum(),
+            geometry=aoi,
+            scale=SCALE,
+            maxPixels=1e9,
+            tileScale=4,
+        )
+        .getInfo()
+    )
+    ha = lambda k: float(areas.get(k) or 0) / 10000
+
+    rgb = {"bands": ["B4", "B3", "B2"], "min": 0.0, "max": 0.3, "gamma": 1.4}
+    original = monitor.visualize(**rgb)
+    detection = (
+        original
+        .blend(ndvi_loss.selfMask().visualize(palette=["orange"], opacity=0.7))
+        .blend(hansen_loss.selfMask().visualize(palette=["red"], opacity=0.7))
+        .blend(confirmed.selfMask().visualize(palette=["darkred"], opacity=0.9))
+    )
+
+    return {
+        "confirmed": confirmed, "ndvi_loss": ndvi_loss, "hansen_loss": hansen_loss,
+        "original": original, "detection": detection,
+        "stats": {
+            "ndvi_loss_area_ha": ha("ndvi"), "hansen_loss_area_ha": ha("hansen"),
+            "confirmed_loss_area_ha": ha("confirmed")},
+    }
+
+
+def run_deforestation(latitude: float, longitude: float, radius: int, legality_options: dict | None = None) -> dict:
+    aoi = make_aoi(latitude, longitude, radius)
+    detected = _detect(aoi)
+    original_url, detection_url = thumb_url(detected["original"], aoi), thumb_url(detected["detection"], aoi)
+    options = legality_options or {}
+    kwargs = {k: options[k] for k in ("water_buffer_m", "lease_geojson", "scale") if k in options}
+    legality = run_legality_check(aoi, detected["confirmed"], "deforestation", **kwargs) if options.get("enabled", True) else {"status": "skipped", "error": None, "checks": [], "protected_areas": [], "reasons": [], "verdict": None, "lease": {"provided": False, "outside_ha": None, "warning": None}, "water_buffer_m": options.get("water_buffer_m", 100), "datasets": []}
+    return {
+        "analysis_type": "Deforestation Detection",
+        "inputs": {"latitude": latitude, "longitude": longitude, "radius_meters": radius},
+        "stats": detected["stats"],
+        "images": {
+            "original_url": original_url, "detection_url": detection_url,
+            "original_png": fetch_png(original_url), "detection_png": fetch_png(detection_url),
+        },
+        "meta": {**new_report_meta(), "datasets": [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"baseline {BASELINE}, monitor {MONITOR}", "role": "NDVI composites"}, {"name": "Hansen Global Forest Change", "id": HANSEN, "version_or_period": "2023 v1.11", "role": "loss confirmation"}]},
+        "legality": legality,
+        "result_title": "Deforestation (orange: NDVI, red: Hansen, dark red: confirmed)",
+    }
