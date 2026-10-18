@@ -34,6 +34,43 @@ def _polygon_coordinates(geometry: dict[str, Any]) -> int:
     return count
 
 
+def _rings(geometry: dict[str, Any]) -> list[list[list[float]]]:
+    coordinates = geometry.get("coordinates", [])
+    if geometry.get("type") == "Polygon":
+        return coordinates
+    return [ring for polygon in coordinates for ring in polygon]
+
+
+def _segments_intersect(a, b, c, d) -> bool:
+    """Small planar guard against a bow-tie lease polygon; exact GIS repair is out of scope."""
+    def orientation(p, q, r):
+        value = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        return (value > 0) - (value < 0)
+    first, second = orientation(a, b, c), orientation(a, b, d)
+    third, fourth = orientation(c, d, a), orientation(c, d, b)
+    return first != second and third != fourth
+
+
+def _validate_polygon_shape(geometry: dict[str, Any]) -> None:
+    for ring in _rings(geometry):
+        if not isinstance(ring, list) or len(ring) < 4:
+            raise ValueError("Lease polygon rings need at least three distinct vertices and a closing coordinate.")
+        if ring[0] != ring[-1]:
+            raise ValueError("Lease polygon rings must be closed.")
+        distinct = {(point[0], point[1]) for point in ring[:-1] if isinstance(point, (list, tuple)) and len(point) == 2}
+        if len(distinct) < 3:
+            raise ValueError("Lease polygon has fewer than three distinct vertices.")
+        edges = list(zip(ring, ring[1:]))
+        for index, (a, b) in enumerate(edges):
+            for other_index, (c, d) in enumerate(edges[index + 1:], index + 1):
+                if other_index in {index + 1, len(edges) - 1} and index == 0:
+                    continue
+                if other_index == index + 1:
+                    continue
+                if _segments_intersect(a, b, c, d):
+                    raise ValueError("Lease polygon is self-intersecting; repair it before using it.")
+
+
 def parse_lease_geojson(raw_bytes: bytes) -> dict:
     """Return a safe WGS84 polygon FeatureCollection for an uploaded lease."""
     if len(raw_bytes) > 1_000_000:
@@ -42,7 +79,9 @@ def parse_lease_geojson(raw_bytes: bytes) -> dict:
         data = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Lease file is not valid UTF-8 JSON: {exc}") from exc
-    crs = data.get("crs") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise ValueError("Lease GeoJSON must be a JSON object.")
+    crs = data.get("crs")
     if crs:
         crs_text = json.dumps(crs).upper()
         if "EPSG:4326" not in crs_text and "CRS84" not in crs_text:
@@ -54,6 +93,7 @@ def parse_lease_geojson(raw_bytes: bytes) -> dict:
         geometry = item.get("geometry") if item.get("type") == "Feature" else item
         if isinstance(geometry, dict) and geometry.get("type") in {"Polygon", "MultiPolygon"}:
             vertices += _polygon_coordinates(geometry)
+            _validate_polygon_shape(geometry)
             polygons.append(geometry)
     if not polygons:
         raise ValueError("Lease GeoJSON contains no Polygon or MultiPolygon geometry.")

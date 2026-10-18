@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ee
 
-from .common import fetch_png, make_aoi, new_report_meta, thumb_url
+from .common import fetch_png, make_aoi, new_report_meta, thumb_url, make_overlay
 from .legality import run_legality_check
 
 S2 = "COPERNICUS/S2_SR_HARMONIZED"
@@ -99,7 +99,7 @@ def _detect(aoi: ee.Geometry) -> dict:
         .blend(edge.selfMask().visualize(palette=["00FF44"]))
     )
 
-    return {"mine": mine.rename("detected").unmask(0), "original": original, "detection": detection,
+    return {"mine": mine.rename("detected").unmask(0), "edge": edge, "original": original, "detection": detection,
             "stats": {"mine_area_ha": mine_area_ha}}
 
 
@@ -120,5 +120,6 @@ def run_mine_detection(latitude: float, longitude: float, radius: int, legality_
         },
         "meta": {**new_report_meta(), "datasets": [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {RECENT}, baseline {BASELINE}", "role": "spectral detection"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v100", "version_or_period": "v100", "role": "land-cover exclusions"}]},
         "legality": legality,
+        "overlays": [item for item in [make_overlay(detected["original"], {}, "recent_rgb", "Recent composite (true colour)", native_resolution_m=20), make_overlay(detected["mine"].selfMask(), {"palette":["#00BFFF"]}, "mine_fill", "Detected mine area", opacity=.5, native_resolution_m=20, legend={"title":"Mining detection","items":[{"label":"Mine fill","color":"#00BFFF"},{"label":"Mine outline","color":"#00FF44"}]}), make_overlay(detected["edge"].selfMask(), {"palette":["#00FF44"]}, "mine_outline", "Mine outline", native_resolution_m=20)] if item],
         "result_title": "Detected Mine Areas (blue fill, green outline)",
     }

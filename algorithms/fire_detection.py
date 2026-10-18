@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ee
 
-from .common import fetch_png, make_aoi, new_report_meta, thumb_url
+from .common import fetch_png, make_aoi, make_overlay, new_report_meta, thumb_url
 from .legality import run_legality_check
 
 FIRMS = "FIRMS"
@@ -65,9 +65,18 @@ def run_fire_detection(latitude: float, longitude: float, radius: int, window_da
     radius_visible = max(int(radius * .03), 150)
     # Sample pixelLonLat rather than vectorising the 1 km raster; this is fast,
     # yields point centres, and intentionally limits the display to 200 points.
-    points = ee.Image.pixelLonLat().updateMask(hotspot).sample(
+    points = max_image.addBands(ee.Image.pixelLonLat()).updateMask(hotspot).sample(
         region=search, scale=1000, numPixels=200, geometries=True
     )
+    raw_hotspots = points.getInfo().get("features", [])
+    hotspots = []
+    for feature in raw_hotspots[:200]:
+        coordinates = feature.get("geometry", {}).get("coordinates", [])
+        properties = feature.get("properties", {})
+        if len(coordinates) >= 2:
+            hotspots.append({"lat": float(coordinates[1]), "lon": float(coordinates[0]),
+                             "brightness_k": properties.get("T21"),
+                             "confidence": properties.get("confidence")})
     circles = ee.Image(0).byte().paint(
         points.map(lambda feature: ee.Feature(feature).buffer(radius_visible)), 1
     ).unmask(0).rename("detected")
@@ -81,8 +90,13 @@ def run_fire_detection(latitude: float, longitude: float, radius: int, window_da
     options = legality_options or {}
     kwargs = {k: options[k] for k in ("water_buffer_m", "scale") if k in options}
     legality = run_legality_check(aoi, detected, "fire", **kwargs) if options.get("enabled", True) else {"status": "skipped", "error": None, "checks": [], "protected_areas": [], "reasons": [], "verdict": None, "lease": {"provided": False, "outside_ha": None, "warning": None}, "water_buffer_m": options.get("water_buffer_m", 100), "datasets": []}
+    overlays = [make_overlay(original.clip(search), {}, "recent_rgb", "Recent composite (true colour)", native_resolution_m=20)]
+    if burned is not None:
+        overlays.append(make_overlay(burned.selfMask().clip(aoi), {"palette": ["#ff8c00"]}, "burned_area", "Burned-area estimate", opacity=.65, native_resolution_m=20, legend={"title": "Fire screening", "items": [{"label": "Hotspot", "color": "#ff0000"}, {"label": "Burned estimate", "color": "#ff8c00"}]}))
     return {"analysis_type": "Forest Fire Detection", "inputs": {"latitude": latitude, "longitude": longitude, "radius_meters": radius, "window_days": window_days, "latest_available_firms_date": latest_text},
             "stats": {"hotspot_count_aoi": count_aoi, "hotspot_count_nearby": count_nearby, "burned_area_ha": burned_area, "max_brightness_k": float(max_brightness) if max_brightness is not None else None, "burn_status": burn_status, "latest_detection_date": latest_text},
             "images": {"original_url": original_url, "detection_url": detection_url, "original_png": fetch_png(original_url), "detection_png": fetch_png(detection_url)},
+            "hotspots": hotspots,
+            "overlays": [layer for layer in overlays if layer],
             "meta": {**new_report_meta(), "datasets": [{"name": "NASA LANCE FIRMS", "id": FIRMS, "version_or_period": f"{start.format('YYYY-MM-dd').getInfo()} to {end.advance(-1, 'day').format('YYYY-MM-dd').getInfo()}", "role": "1 km MODIS active-fire hotspots"}, {"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": "pre 60 days and selected post window", "role": "optional dNBR burned estimate"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v100", "version_or_period": "v100", "role": "water exclusion"}]},
             "legality": legality, "result_title": f"Fire screening: red hotspots, orange burned estimate. Latest available FIRMS date: {latest_text}"}

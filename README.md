@@ -1,11 +1,5 @@
 # SanrakshanAI
 
-## Usage
-1. Install libraries
-`pip install -r requirements.txt`
-2. Run App
-`streamlit run app.py`
-
 ### Problem Statement:
 
 Supports SDG 6 - Clean Water, SDG - 11 Sustainable Communities, SDG 13 - Climate Action.
@@ -55,6 +49,24 @@ All in one platform for continuous environment monitoring, event \& violation de
 3. accessible for all, NGOs, enforcing agencies, good Samaritans etc.
 4. combined approach for broad event and violation detection
 
+### Interactive map
 
+The map supports click-to-select, radius display, submitted place search, drawn
+lease boundaries, measurement, and result overlays. Place search uses public
+OpenStreetMap Nominatim only after an explicit submit, is rate-limited, and the
+app remains usable with direct coordinates when it is unavailable. OSM/CartoDB
+attribution remains visible. Esri World Imagery is included for demonstration;
+commercial deployments must review the current [Esri Master Agreement and
+product-specific terms](https://www.esri.com/en-us/legal/terms/master-agreement)
+before use. The checked legal page links the current agreements and describes
+the product-specific terms as supplements that define scope and limitations for
+online services; this repository does not grant a commercial imagery licence.
+
+Map tiles are not prefetched or stored for offline use. Result overlays use
+short-lived Google Earth Engine tile URLs and may need a fresh analysis if they
+expire. Configure an optional `GEOCODER_USER_AGENT` in `.env` from
+`.env.example`; do not put personal contact details in source control. Public
+Nominatim search has a process-wide one-request-per-second limit and a 24-hour
+query cache, and is intentionally not autocomplete.
 
 

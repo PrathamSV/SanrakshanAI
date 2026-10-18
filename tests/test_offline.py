@@ -1,3 +1,8 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from algorithms.legality import build_verdict, parse_lease_geojson
 from report import build_report_pdf
 

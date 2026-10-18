@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ee
 
-from .common import fetch_png, make_aoi, new_report_meta, thumb_url
+from .common import fetch_png, make_aoi, new_report_meta, thumb_url, make_overlay
 from .legality import run_legality_check
 
 S2 = "COPERNICUS/S2_SR_HARMONIZED"
@@ -100,5 +100,6 @@ def run_deforestation(latitude: float, longitude: float, radius: int, legality_o
         },
         "meta": {**new_report_meta(), "datasets": [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"baseline {BASELINE}, monitor {MONITOR}", "role": "NDVI composites"}, {"name": "Hansen Global Forest Change", "id": HANSEN, "version_or_period": "2023 v1.11", "role": "loss confirmation"}]},
         "legality": legality,
+        "overlays": [item for item in [make_overlay(detected["original"], {}, "recent_rgb", "Recent composite (true colour)", native_resolution_m=20), make_overlay(detected["ndvi_loss"].selfMask(), {"palette":["#ff8c00"]}, "ndvi_loss", "NDVI loss", native_resolution_m=20, legend={"title":"Deforestation","items":[{"label":"NDVI loss","color":"#ff8c00"},{"label":"Hansen loss","color":"#ff0000"},{"label":"Confirmed loss","color":"#8b0000"}]}), make_overlay(detected["hansen_loss"].selfMask(), {"palette":["#ff0000"]}, "hansen_loss", "Hansen loss", native_resolution_m=20), make_overlay(detected["confirmed"].selfMask(), {"palette":["#8b0000"]}, "confirmed_loss", "Confirmed loss", native_resolution_m=20)] if item],
         "result_title": "Deforestation (orange: NDVI, red: Hansen, dark red: confirmed)",
     }

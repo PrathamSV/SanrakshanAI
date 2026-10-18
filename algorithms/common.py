@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from functools import lru_cache
 from io import BytesIO
+import logging
 import time
 import uuid
 
@@ -12,6 +14,51 @@ from PIL import Image
 import requests
 
 THUMB_PIXELS = 900
+LOG = logging.getLogger(__name__)
+
+
+def iso_date(value: date | datetime | str) -> str:
+    return value.isoformat()[:10] if not isinstance(value, str) else value[:10]
+
+
+def shift_years(value: date, years: int) -> date:
+    """Calendar shift that preserves leap-day intent without invalid dates."""
+    try:
+        return value.replace(year=value.year - years)
+    except ValueError:  # 29 February -> 28 February in a non-leap target year
+        return value.replace(year=value.year - years, day=28)
+
+
+def month_starts(start: date, end: date) -> list[str]:
+    cursor = start.replace(day=1)
+    result = []
+    while cursor < end:
+        result.append(cursor.isoformat()[:7])
+        cursor = cursor.replace(year=cursor.year + (cursor.month == 12), month=1 if cursor.month == 12 else cursor.month + 1)
+    return result
+
+
+@lru_cache(maxsize=16)
+def collection_limits(collection_id: str) -> dict[str, str | None]:
+    """One metadata round trip per collection per process; no guessed dates."""
+    collection = ee.ImageCollection(collection_id)
+    try:
+        # Aggregation avoids sorting very large global collections (especially
+        # Sentinel-2) just to discover two scalar timestamps.
+        first = ee.Date(collection.aggregate_min("system:time_start")).format("YYYY-MM-dd").getInfo()
+        last = ee.Date(collection.aggregate_max("system:time_start")).format("YYYY-MM-dd").getInfo()
+        return {"first": first, "last": last}
+    except Exception as exc:
+        return {"first": None, "last": None, "error": str(exc)}
+
+
+def clamp_window(start: date, end: date, limits: dict[str, str | None]) -> tuple[date, date] | None:
+    first, last = limits.get("first"), limits.get("last")
+    if not first or not last:
+        return None
+    lower, upper = date.fromisoformat(first), date.fromisoformat(last) + __import__("datetime").timedelta(days=1)
+    start, end = max(start, lower), min(end, upper)
+    return (start, end) if start < end else None
 
 
 def make_aoi(latitude: float, longitude: float, radius: float) -> ee.Geometry:
@@ -30,6 +77,15 @@ def thumb_url(image: ee.Image, aoi: ee.Geometry) -> str:
     return image.getThumbURL(
         {"region": aoi.bounds(), "dimensions": THUMB_PIXELS, "format": "png"}
     )
+
+def make_overlay(image: ee.Image, vis_params: dict, layer_id: str, name: str, *, opacity: float = 1.0, shown: bool = True, native_resolution_m: float, legend: dict | None = None) -> dict | None:
+    """Create plain serialisable EE tile metadata without failing analysis."""
+    try:
+        tile_url = image.getMapId(vis_params)["tile_fetcher"].url_format
+        return {"id": layer_id, "name": name, "tile_url": tile_url, "opacity": opacity, "shown": shown, "native_resolution_m": native_resolution_m, "legend": legend, "created_utc": datetime.now(timezone.utc).isoformat()}
+    except Exception as exc:
+        LOG.warning("Could not create map overlay %s: %s", layer_id, exc)
+        return None
 
 
 def fetch_png(url: str, retries: int = 3, timeout: int = 60) -> bytes:
