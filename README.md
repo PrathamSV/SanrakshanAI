@@ -1,5 +1,11 @@
 # SanrakshanAI
 
+## Usage
+1. Install libraries
+`pip install -r requirements.txt`
+2. Run App
+`streamlit run app.py`
+
 ### Problem Statement:
 
 Supports SDG 6 - Clean Water, SDG - 11 Sustainable Communities, SDG 13 - Climate Action.
