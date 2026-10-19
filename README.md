@@ -1,5 +1,31 @@
 # SanrakshanAI
 
+## Usage
+
+### 1. Install requirements
+```powershell
+python -m pip install -r requirements.txt
+```
+
+### 2. Setup GEE
+Create Google Cloud project using rvce email, enable Earth Engine, and authenticate. Check [this guide](https://developers.google.com/earth-engine/guides/python_install).
+
+In the console for the project, apply for edu quota
+
+Then run:
+```powershell
+earthengine authenticate
+```
+& login to the same rvce email
+
+### 3. Setup .env
+Create `.env` and copy `.env.example` into it and replace the placeholder project ID with yours.
+
+### 4. Run the application
+```powershell
+streamlit run app.py
+```
+
 ### Problem Statement:
 
 Supports SDG 6 - Clean Water, SDG - 11 Sustainable Communities, SDG 13 - Climate Action.

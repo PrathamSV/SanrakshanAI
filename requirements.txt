@@ -1,5 +1,6 @@
 streamlit
 earthengine-api
+python-dotenv
 requests
 pillow
 reportlab

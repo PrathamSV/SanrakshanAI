@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import traceback
 import json
 import pandas as pd
 import streamlit as st
+from dotenv import load_dotenv
 from algorithms.air_quality import GASES, render_air_comparison, run_air_quality
 from algorithms.deforestation import run_deforestation
 from algorithms.fire_detection import run_fire_detection
@@ -16,6 +18,8 @@ from algorithms.water_quality import run_water_quality
 from geocode import geocode, parse_latlon
 from map_ui import extract_click, fit_bounds_once, is_new_click, render_map, zoom_for_radius
 from report import build_report_pdf
+
+load_dotenv()
 
 APP_TITLE = "Satellite Monitoring and Environmental Analysis"
 DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_RADIUS_METERS = 20.5937, 78.9629, 1000
@@ -32,7 +36,10 @@ class AnalysisRequest:
 @st.cache_resource(show_spinner=False)
 def initialize_earth_engine() -> bool:
     import ee
-    ee.Initialize(project="harm-assessment-system")
+    project = os.getenv("EARTH_ENGINE_PROJECT")
+    if not project:
+        raise ValueError("EARTH_ENGINE_PROJECT is not set. Add it to your .env file.")
+    ee.Initialize(project=project)
     return True
 
 def render_metrics(result: dict) -> None:
@@ -242,7 +249,7 @@ def main() -> None:
         st.session_state["_rerun_count"] = st.session_state.get("_rerun_count", 0) + 1
         st.caption(f"Debug: script reruns this session: {st.session_state['_rerun_count']}")
     try: initialize_earth_engine()
-    except Exception as exc: st.error(f"Earth Engine initialization failed for `harm-assessment-system`: {exc}"); st.stop()
+    except Exception as exc: st.error(f"Earth Engine initialization failed: {exc}"); st.stop()
     request = render_sidebar()
     auto_from_map = render_interactive_map(request, st.session_state.get("analysis_result"))
     if auto_from_map or st.session_state.pop("auto_analyze_pending", False): request.analyze_clicked = True

@@ -7,11 +7,16 @@ constructing lazy Earth Engine objects.
 
 from __future__ import annotations
 
+import os
 import sys
 import ee
+from dotenv import load_dotenv
 
 
-PROJECT = "harm-assessment-system"
+load_dotenv()
+PROJECT = os.getenv("EARTH_ENGINE_PROJECT")
+if not PROJECT:
+    raise ValueError("EARTH_ENGINE_PROJECT is not set. Add it to your .env file.")
 
 
 def check(name: str, func) -> bool:

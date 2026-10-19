@@ -1,6 +1,14 @@
-import ee
+import os
 
-ee.Initialize(project="harm-assessment-system")
+import ee
+from dotenv import load_dotenv
+
+load_dotenv()
+project = os.getenv("EARTH_ENGINE_PROJECT")
+if not project:
+    raise ValueError("EARTH_ENGINE_PROJECT is not set. Add it to your .env file.")
+
+ee.Initialize(project=project)
 
 print("Connected!")
 
