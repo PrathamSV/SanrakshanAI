@@ -142,7 +142,24 @@ def approximate_boundary_area_ha(feature_collection: dict) -> float:
 
 def render_interactive_map(request: AnalysisRequest, result: dict | None) -> bool:
     overlays = (result or {}).get("overlays", [])
-    air_footprint = max((result or {}).get("inputs", {}).get("footprint_m", {}).values(), default=None) if request.analysis_type == "Air Quality Monitoring" else None
+    air_footprint = None
+    if request.analysis_type == "Air Quality Monitoring" and result:
+        gases = result.get("gases", {})
+        selected_gas = st.session_state.get("air_gas_detail")
+        if selected_gas not in gases:
+            selected_gas = next(iter(gases), None)
+        if selected_gas:
+            # Only one satellite-column raster is shown by default. Rendering
+            # all gas rasters together hides their individual colour scales.
+            overlays = [
+                {**layer, "shown": layer.get("id") == f"{selected_gas.lower()}_now"}
+                if layer.get("id", "").endswith("_now") else layer
+                for layer in overlays
+            ]
+            air_footprint = {
+                "radius_m": result.get("inputs", {}).get("footprint_m", {}).get(selected_gas),
+                "gas": selected_gas,
+            }
     analysed_pin = None if not result else [result["inputs"]["latitude"], result["inputs"]["longitude"]]
     try:
         returned = render_map({"pin": [request.latitude, request.longitude], "radius": request.radius, "view": st.session_state.get("map_view", {"center":[request.latitude, request.longitude], "zoom":5}), "overlays": overlays, "hotspots": (result or {}).get("hotspots", []), "air_footprint": air_footprint, "analysed_pin": analysed_pin, "enable_draw": True}, "monitoring_map")
@@ -192,7 +209,11 @@ def render_monitoring(result: dict) -> None:
     if result["analysis_type"] == "Air Quality Monitoring":
         render_reference("air")
         gases = result.get("gases", {})
-        selected = st.selectbox("Gas detail", list(gases))
+        gas_names = list(gases)
+        if st.session_state.get("air_gas_detail") not in gas_names:
+            st.session_state.pop("air_gas_detail", None)
+        selected = st.selectbox("Gas detail", gas_names, key="air_gas_detail")
+        st.caption("The map displays this gas as a translucent layer: blue indicates a lower satellite column and red a higher one. It is not a ground-level AQI scale.")
         info = gases[selected]
         st.caption(info.get("note", ""))
         if info.get("error"):
@@ -222,15 +243,90 @@ def render_monitoring(result: dict) -> None:
         if result.get("water_body", {}).get("status") != "ok":
             return
         indicators = result.get("indicators", {})
-        for label in ("NDCI", "NDTI", "red_reflectance", "MCI", "SAR"):
-            value = indicators.get(label)
-            if value:
-                st.subheader(label)
-                st.json({key: data for key, data in value.items() if key != "series"})
+
+        def formatted(value: float | int | None, digits: int = 3, suffix: str = "") -> str:
+            """Format optional numeric values consistently for the results panel."""
+            return "n/a" if value is None else f"{value:.{digits}f}{suffix}"
+
+        ndci = indicators.get("NDCI", {})
+        ndti = indicators.get("NDTI", {})
+        red = indicators.get("red_reflectance", {})
+        mci = indicators.get("MCI", {})
+        sar = indicators.get("SAR", {})
+
+        st.subheader("Water-quality indicators")
+        if ndci:
+            anomaly = ndci.get("anomaly_status")
+            bloom = ndci.get("bloom_flag")
+            if bloom:
+                st.warning("Possible algal-bloom signal: the current NDCI is unusually high against this location's historical baseline. This is a satellite screening result, not a field confirmation.")
+            elif anomaly:
+                st.info(f"NDCI baseline assessment: {str(anomaly).replace('_', ' ')}.")
+
+            ndci_cols = st.columns(4)
+            ndci_cols[0].metric("NDCI", formatted(ndci.get("value")))
+            ndci_cols[1].metric("Baseline median", formatted(ndci.get("baseline", {}).get("median")))
+            ndci_cols[2].metric("Difference from baseline", formatted(ndci.get("z"), 2, " standard deviations"))
+            percentile = ndci.get("percentile_vs_baseline")
+            ndci_cols[3].metric("Historical percentile", "n/a" if percentile is None else f"{percentile:.0f}th")
+
+            trend = ndci.get("trend", {})
+            if trend:
+                slope = trend.get("slope_per_year")
+                significant = trend.get("significant")
+                if slope is None:
+                    trend_summary = "Trend could not be calculated from the available history."
+                else:
+                    direction = "increasing" if slope > 0 else "decreasing" if slope < 0 else "flat"
+                    qualifier = "statistically significant" if significant else "not statistically significant"
+                    trend_summary = f"Historical NDCI trend: {direction} ({formatted(slope, 4)} per year; {qualifier}, p={formatted(trend.get('p_value'), 3)})."
+                st.caption(trend_summary)
+
+        optical_cols = st.columns(2)
+        optical_cols[0].metric("NDTI", formatted(ndti.get("value")), help="Normalized Difference Turbidity Index. This is a relative optical indicator.")
+        optical_cols[1].metric("Red reflectance", formatted(red.get("value"), 4), help="Median surface reflectance in the red band.")
+
+        st.subheader("Maximum Chlorophyll Index (MCI)")
+        if mci.get("status") == "unavailable" or mci.get("value") is None:
+            scene_count = mci.get("n_scenes")
+            message = mci.get("error") or "MCI could not be calculated for this analysis."
+            if scene_count is not None:
+                message += f" Checked {scene_count} OLCI scene(s)."
+            st.info(message)
+        else:
+            mci_cols = st.columns(3)
+            mci_cols[0].metric("MCI", formatted(mci.get("value"), 4))
+            mci_cols[1].metric("OLCI scenes", "n/a" if mci.get("n_scenes") is None else str(mci["n_scenes"]))
+            mci_cols[2].metric("Valid pixels", "n/a" if mci.get("n_valid_pixels") is None else f"{mci['n_valid_pixels']:,}")
+
+        st.subheader("SAR surface and water-extent screening")
+        if sar.get("status") == "ok":
+            sar_cols = st.columns(4)
+            sar_cols[0].metric("VV backscatter", formatted(sar.get("vv_median_db"), 1, " dB"))
+            sar_cols[1].metric("VH backscatter", formatted(sar.get("vh_median_db"), 1, " dB"))
+            sar_cols[2].metric("SAR water area", formatted(sar.get("water_area_ha"), 2, " ha"))
+            sar_cols[3].metric("SAR scenes", "n/a" if sar.get("n_scenes") is None else str(sar["n_scenes"]))
+            details = []
+            if sar.get("orbit_direction"):
+                details.append(f"Orbit: {str(sar['orbit_direction']).title()}")
+            if sar.get("threshold_db") is not None:
+                details.append(f"Water-screening threshold: {sar['threshold_db']:.0f} dB")
+            if sar.get("note"):
+                details.append(str(sar["note"]))
+            st.caption(" • ".join(details))
+        elif sar:
+            st.info(sar.get("note") or "SAR screening was not available for this analysis.")
+
         series = indicators.get("NDCI", {}).get("series", [])
         if series:
             frame = pd.DataFrame(series); frame["month"] = pd.to_datetime(frame["month"])
-            st.line_chart(frame.set_index("month")[[key for key in ("value", "ndti", "red_reflectance") if key in frame]], height=280)
+            st.subheader("Historical optical indicators")
+            index_columns = [key for key in ("value", "ndti") if key in frame]
+            if index_columns:
+                st.line_chart(frame.set_index("month")[index_columns], height=280)
+            if "red_reflectance" in frame:
+                st.caption("Red reflectance is shown separately because its scale differs from the relative indices.")
+                st.line_chart(frame.set_index("month")[["red_reflectance"]], height=180)
 
 def render_legality(legality: dict) -> None:
     st.subheader("Screening layers")

@@ -22,7 +22,11 @@ GASES: dict[str, dict[str, Any]] = {
     "HCHO": {"collection": "COPERNICUS/S5P/OFFL/L3_HCHO", "band": "tropospheric_HCHO_column_number_density", "unit": "umol/m2", "factor": 1e6, "window": 30, "footprint": 10_000, "note": "Compare only with the same season because vegetation and temperature matter."},
 }
 DISPLAY_LIMITS = {"NO2": (0.0, 500.0), "SO2": (0.0, 1.2), "CO": (0.0, 50.0), "CH4": (1650.0, 1950.0), "HCHO": (0.0, 10.0)}
-PALETTE = ["#001a70", "#00c8ff", "#ffff00", "#ff3300"]
+# Blue denotes lower retrieved satellite columns and red denotes higher ones.
+# The colours are deliberately not an AQI scale: Sentinel-5P measures columns,
+# rather than the ground-level concentrations used by public-health standards.
+PALETTE = ["#001a70", "#00a6ff", "#31c48d", "#facc15", "#fb923c", "#dc2626"]
+AIR_LAYER_OPACITY = 0.52
 
 
 def _geometry(latitude: float, longitude: float, radius: int, config: dict) -> tuple[ee.Geometry, ee.Geometry]:
@@ -115,14 +119,21 @@ def _one_gas(gas: str, latitude: float, longitude: float, radius: int, years_bac
         if value is None:
             reason = f"{int(headline.get('n_days') or 0)} valid days (needs {minimum}); likely cloud cover or retrieval gap"
         vis_min, vis_max = DISPLAY_LIMITS[gas]
-        legend = {"title": f"{gas} column", "min": vis_min, "max": vis_max, "unit": config["unit"], "palette": PALETTE}
+        legend = {
+            "title": f"{gas} satellite column",
+            "min": vis_min,
+            "max": vis_max,
+            "unit": config["unit"],
+            "palette": PALETTE,
+            "description": "Blue = lower column • red = higher column. This is not a ground-level AQI scale.",
+        }
         # Lazy, clipped tile recipes: these don't alter the already-calculated metrics.
         current = source.filterDate(begin.isoformat(), end.isoformat()).median().multiply(factor).clip(footprint)
-        overlays = [make_overlay(current, {"min": vis_min, "max": vis_max, "palette": PALETTE}, f"{gas.lower()}_now", f"{gas} current window", native_resolution_m=1113, legend=legend)]
+        overlays = [make_overlay(current, {"min": vis_min, "max": vis_max, "palette": PALETTE}, f"{gas.lower()}_now", f"{gas} current window", opacity=AIR_LAYER_OPACITY, shown=False, native_resolution_m=1113, legend=legend)]
         if years_back:
             then_end, then_begin = shift_years(end, years_back), shift_years(begin, years_back)
             then = source.filterDate(then_begin.isoformat(), then_end.isoformat()).median().multiply(factor).clip(footprint)
-            overlays.append(make_overlay(then, {"min": vis_min, "max": vis_max, "palette": PALETTE}, f"{gas.lower()}_then", f"{gas} {years_back} year comparison", shown=False, native_resolution_m=1113))
+            overlays.append(make_overlay(then, {"min": vis_min, "max": vis_max, "palette": PALETTE}, f"{gas.lower()}_then", f"{gas} {years_back} year comparison", opacity=AIR_LAYER_OPACITY, shown=False, native_resolution_m=1113))
         return {"status": "ok" if value is not None else "insufficient_data", "unit": config["unit"], "source_band": band,
                 "headline_window": f"{begin.isoformat()} to {(end - timedelta(days=1)).isoformat()}", "value": converted(value), "value_7d": converted(weekly.get("value")), "ring_value": converted(headline.get("ring")), "enhancement": converted(headline.get("enhancement")), "n_valid_days": int(headline.get("n_days") or 0), "coverage_pct": headline.get("coverage_pct"), "baseline": {"median": base["median"], "sigma": base["sigma"], "years_used": sorted({row["month"][:4] for row in series if row["month"][5:7] == begin.strftime("%m") and row.get(target) is not None})}, "z": base["z"], "percentile_vs_baseline": base["percentile"], "national_percentile": None, "anomaly_status": base["status"], "trend": trend, "series": [{**row, "value": converted(row.get("value")), "ring": converted(row.get("ring")), "enhancement": converted(row.get("enhancement"))} for row in series], "overlays": [item for item in overlays if item], "error": reason, "note": config["note"]}
     except Exception as exc:
@@ -142,8 +153,9 @@ def run_air_quality(latitude: float, longitude: float, radius: int, gases: tuple
         for job in as_completed(jobs):
             results[jobs[job]] = job.result()
     limits = {gas: collection_limits(GASES[gas]["collection"]) for gas in gases}
-    overlays = [layer for details in results.values() for layer in details.get("overlays", [])]
-    return {"analysis_type": "Air Quality Monitoring", "inputs": {"latitude": latitude, "longitude": longitude, "radius_meters": radius, "footprint_m": {gas: GASES[gas]["footprint"] for gas in gases}}, "meta": {**new_report_meta(), "datasets": [{"name": f"Sentinel-5P {gas}", "id": GASES[gas]["collection"], "role": "atmospheric column"} for gas in gases], "data_limits": limits, "notes": ["Air quality is measured at about 3.5 to 7 km resolution; values describe the surrounding area, not the exact point.", "Satellite columns are not directly comparable to ground-level air standards."]}, "gases": results, "images": {}, "overlays": overlays, "result_title": "Air quality monitoring"}
+    ordered_results = {gas: results[gas] for gas in gases}
+    overlays = [layer for details in ordered_results.values() for layer in details.get("overlays", [])]
+    return {"analysis_type": "Air Quality Monitoring", "inputs": {"latitude": latitude, "longitude": longitude, "radius_meters": radius, "footprint_m": {gas: GASES[gas]["footprint"] for gas in gases}}, "meta": {**new_report_meta(), "datasets": [{"name": f"Sentinel-5P {gas}", "id": GASES[gas]["collection"], "role": "atmospheric column"} for gas in gases], "data_limits": limits, "notes": ["Air quality is measured at about 3.5 to 7 km resolution; values describe the surrounding area, not the exact point.", "Satellite columns are not directly comparable to ground-level air standards."]}, "gases": ordered_results, "images": {}, "overlays": overlays, "result_title": "Air quality monitoring"}
 
 
 def render_air_comparison(latitude: float, longitude: float, radius: int, gas: str, years_back: int) -> dict:

@@ -72,14 +72,17 @@ def build_legend_html(overlays: list[dict]) -> str:
             maximum = escape(str(legend.get("max", "")))
             unit = escape(str(legend.get("unit", "")))
             entries = f"<div class='sanrakshan-gradient' style='background:linear-gradient(to right,{colours})'></div><small>{minimum} — {maximum} {unit}</small>"
-        sections.append(f"<b>{title}</b>{entries}")
+        description = legend.get("description")
+        note = f"<small class='sanrakshan-legend-note'>{escape(str(description))}</small>" if description else ""
+        sections.append(f"<b>{title}</b>{entries}{note}")
     if not sections:
         return ""
     return (
         "<div style='position:fixed;bottom:25px;left:25px;z-index:9999;background:white;"
         "padding:8px;border:1px solid #777;font-size:12px;max-width:230px'>"
         "<style>.sanrakshan-gradient{height:10px;width:150px}.leaflet-control i{width:12px;"
-        "height:12px;display:inline-block;margin-right:4px}</style>"
+        "height:12px;display:inline-block;margin-right:4px}.sanrakshan-legend-note{display:block;"
+        "margin-top:4px;color:#444}</style>"
         + "<hr>".join(sections)
         + "</div>"
     )
@@ -143,7 +146,17 @@ def build_map(state: dict) -> folium.Map:
 
     footprint = state.get("air_footprint")
     if footprint:
-        folium.Circle([latitude, longitude], radius=footprint, color="#ffd000", fill=False, tooltip="Air analysis footprint").add_to(map_object)
+        if isinstance(footprint, dict):
+            footprint_radius = footprint.get("radius_m")
+            gas = footprint.get("gas")
+            footprint_tooltip = f"{gas} satellite-column footprint" if gas else "Air analysis footprint"
+        else:
+            footprint_radius = footprint
+            footprint_tooltip = "Air analysis footprint"
+        try:
+            folium.Circle([latitude, longitude], radius=float(footprint_radius), color="#ffd000", weight=2, fill=False, tooltip=footprint_tooltip).add_to(map_object)
+        except (TypeError, ValueError):
+            pass
         folium.Circle([latitude, longitude], radius=30_000, color="#ff8c00", fill=False, dash_array="5,5", tooltip="Air background ring: 30 km inner edge").add_to(map_object)
         folium.Circle([latitude, longitude], radius=60_000, color="#ff8c00", fill=False, dash_array="5,5", tooltip="Air background ring: 30–60 km").add_to(map_object)
     for hotspot in state.get("hotspots", []):
@@ -160,7 +173,9 @@ def build_map(state: dict) -> folium.Map:
     Fullscreen().add_to(map_object)
     MeasureControl(primary_length_unit="kilometers", primary_area_unit="hectares").add_to(map_object)
     MousePosition(position="bottomright", separator=" | ", num_digits=5).add_to(map_object)
-    legend = build_legend_html(overlays)
+    # A static Folium legend cannot follow layer-control clicks, so show the
+    # legend for the initially visible raster instead of five overlapping keys.
+    legend = build_legend_html([layer for layer in overlays if layer.get("shown", True)])
     if legend:
         map_object.get_root().html.add_child(folium.Element(legend))
     folium.LayerControl(collapsed=False).add_to(map_object)
