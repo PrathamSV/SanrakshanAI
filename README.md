@@ -26,17 +26,66 @@ Create `.env` and copy `.env.example` into it and replace the placeholder projec
 streamlit run app.py
 ```
 
-### Community violation reports
+## Community Violation Reports
 
-The Streamlit app can connect to the optional Express/MongoDB service in [`crowdsourced_violations`](./crowdsourced_violations). Copy its `.env.example` to `.env`, start MongoDB, install the Node dependencies, and run the API:
+uses `http://localhost:5000/api` by default.
+Copy .env.example into .env inside `crowdsourced_violations/`
 
+Replace `MONGO_URI` with a reachable MongoDB connection string.
+Configure a long random `JWT_SECRET` and `CLIENT_ORIGIN` for any allowed browser origins.
+
+Install and start the API:
 ```powershell
-cd crowdsourced_violations
-npm install
-npm run dev
+    npm install
+    npm run dev
 ```
 
-### Problem Statement:
+In the root `.env`, set `VIOLATIONS_API_URL` to the API URL
+and set `VIOLATIONS_COOKIE_PASSWORD` to a separate, long random secret
+
+
+## Project structure
+
+```text
+SanrakshanAI/
+├── app.py
+├── auth.py
+├── check.py
+├── check_assets.py
+├── crowdsourced_client.py
+├── geocode.py
+├── map_ui.py
+├── persistent_auth.py
+├── report.py
+├── requirements.txt
+├── algorithms/
+│   ├── air_quality.py
+│   ├── common.py
+│   ├── deforestation.py
+│   ├── fast_detection.py
+│   ├── fire_detection.py
+│   ├── legality.py
+│   ├── mine_detection.py
+│   ├── reference.py
+│   ├── stats_utils.py
+│   └── water_quality.py
+├── crowdsourced_violations/
+│   ├── src/
+│   ├── package.json
+│   └── package-lock.json
+├── data/
+│   └── harm_prediction/
+├── tests/
+│   ├── test_offline.py
+│   ├── test_offline_airwater.py
+│   └── test_offline_map.py
+├── .env.example
+├── .streamlit/
+├── LICENSE
+└── README.md
+```
+
+## Problem Statement
 
 Supports SDG 6 - Clean Water, SDG - 11 Sustainable Communities, SDG 13 - Climate Action.
 
@@ -50,13 +99,13 @@ and AI (Random Forest Classifiers, ANNs, U-Net CNN etc.) to solve these issues.
 
 
 
-### Pipeline:
+## Pipeline:
 
 satellite data (sentinel-1,2 etc.) (wavelength bands, height maps, other map overlays) -> different wavelength bands to estimate deforestation \& mining regions over time (glacier ice, industry with pm \& gases) / AI detection + checking false positives etc. -> rule-base legality (proximity to water bodies, protected zones, forests, crops) -> display in web UI, interactive map -> generate report with area of mine, loc, municipality etc. -> crowdsource data to add onto map for illegality/abnormality flagging.
 
 
 
-### Factors to monitor:
+## Factors to monitor:
 
 - Air quality (NO2, SO2, CO, CH4, CH2O) \[Sentinel-5P]
 - Water quality (NDCI, Maximum Chlorophyll Index, OC3, SAR backscatter, turbidity) \[Sentinel-2 \& 3]
@@ -67,7 +116,7 @@ satellite data (sentinel-1,2 etc.) (wavelength bands, height maps, other map ove
 - Waste Dumps, Mangrove/ Coral Reef (CNNs)
 
 
-### Strategies for better accuracy:
+## Strategies for better accuracy:
 - Cloud masking
 - Mosaicking
 - Time-series outlier
@@ -76,16 +125,16 @@ satellite data (sentinel-1,2 etc.) (wavelength bands, height maps, other map ove
 - CCDC, Harmonic regression prediction - model seasonal + trend signal
 
 
-### Elevator Pitch:
+## Elevator Pitch:
 All in one platform for continuous environment monitoring, event \& violation detection, and reporting.
 
-### Novelty:
+## Novelty:
 1. continuous and historical monitoring
 2. rule-based legality checks
 3. accessible for all, NGOs, enforcing agencies, good Samaritans etc.
 4. combined approach for broad event and violation detection
 
-### Interactive map
+## Interactive map
 
 The map supports click-to-select, radius display, submitted place search, drawn
 lease boundaries, measurement, and result overlays. Place search uses public
@@ -104,5 +153,3 @@ expire. Configure an optional `GEOCODER_USER_AGENT` in `.env` from
 `.env.example`; do not put personal contact details in source control. Public
 Nominatim search has a process-wide one-request-per-second limit and a 24-hour
 query cache, and is intentionally not autocomplete.
-
-

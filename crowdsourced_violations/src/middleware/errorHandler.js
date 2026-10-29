@@ -1,4 +1,12 @@
 function errorHandler(error, _req, res, _next) {
+  if (error.code === 'LIMIT_FILE_SIZE') {
+    return res.status(400).json({ message: 'Evidence must be 5 MB or smaller' });
+  }
+
+  if (error.message === 'Evidence must be a JPEG, PNG, or WebP image') {
+    return res.status(400).json({ message: error.message });
+  }
+
   if (error.name === 'ValidationError') {
     return res.status(400).json({
       message: 'Validation failed',

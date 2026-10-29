@@ -1,6 +1,16 @@
 const Violation = require('../models/Violation');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const sharp = require('sharp');
+
+const uploadsDirectory = path.resolve(__dirname, '..', '..', 'uploads');
+const MAX_EVIDENCE_BYTES = 5 * 1024 * 1024;
+const supportedImageFormats = {
+  jpeg: { mimetype: 'image/jpeg', extension: 'jpg' },
+  png: { mimetype: 'image/png', extension: 'png' },
+  webp: { mimetype: 'image/webp', extension: 'webp' }
+};
 
 function parseCoordinates(location) {
   if (typeof location === 'string') {
@@ -64,7 +74,6 @@ async function getViolationEvidence(req, res) {
     return res.status(404).json({ message: 'Evidence not found' });
   }
 
-  const uploadsDirectory = path.resolve(__dirname, '..', '..', 'uploads');
   const evidencePath = path.resolve(uploadsDirectory, violation.evidence.filename);
   if (!evidencePath.startsWith(`${uploadsDirectory}${path.sep}`) || !fs.existsSync(evidencePath)) {
     return res.status(404).json({ message: 'Evidence file not found' });
@@ -84,21 +93,67 @@ async function createViolation(req, res) {
 
   const allowedFields = ['title', 'description', 'category', 'address', 'observedAt'];
   const report = Object.fromEntries(allowedFields.filter((field) => req.body[field] !== undefined).map((field) => [field, req.body[field]]));
-  const violation = await Violation.create({
-    ...report,
-    location: { type: 'Point', coordinates },
-    reportedBy: req.user.id,
-    ...(req.file ? {
-      evidence: {
-        filename: req.file.filename,
-        originalName: req.file.originalname,
-        mimetype: req.file.mimetype,
-        path: `/uploads/${req.file.filename}`
-      }
-    } : {})
-  });
+  let evidence;
+  let evidencePath;
 
-  return res.status(201).json({ violation });
+  if (req.file) {
+    if (!req.file.buffer || req.file.size > MAX_EVIDENCE_BYTES) {
+      return res.status(400).json({ message: 'Evidence must be 5 MB or smaller' });
+    }
+
+    let imageMetadata;
+    try {
+      imageMetadata = await sharp(req.file.buffer).metadata();
+    } catch (_error) {
+      return res.status(400).json({ message: 'Evidence is not a valid image' });
+    }
+
+    const format = supportedImageFormats[imageMetadata.format];
+    if (!format) {
+      return res.status(400).json({ message: 'Evidence must be a JPEG, PNG, or WebP image' });
+    }
+
+    const filename = `${crypto.randomUUID()}.${format.extension}`;
+    evidencePath = path.join(uploadsDirectory, filename);
+    const normalizedImage = sharp(req.file.buffer).rotate();
+    const output = format.extension === 'jpg'
+      ? normalizedImage.jpeg()
+      : format.extension === 'png'
+        ? normalizedImage.png()
+        : normalizedImage.webp();
+
+    try {
+      await output.toFile(evidencePath);
+    } catch (error) {
+      await fs.promises.unlink(evidencePath).catch((cleanupError) => {
+        if (cleanupError.code !== 'ENOENT') console.error(cleanupError);
+      });
+      throw error;
+    }
+    evidence = {
+      filename,
+      originalName: req.file.originalname,
+      mimetype: format.mimetype,
+      path: `/uploads/${filename}`
+    };
+  }
+
+  try {
+    const violation = await Violation.create({
+      ...report,
+      location: { type: 'Point', coordinates },
+      reportedBy: req.user.id,
+      ...(evidence ? { evidence } : {})
+    });
+    return res.status(201).json({ violation });
+  } catch (error) {
+    if (evidencePath) {
+      await fs.promises.unlink(evidencePath).catch((cleanupError) => {
+        if (cleanupError.code !== 'ENOENT') console.error(cleanupError);
+      });
+    }
+    throw error;
+  }
 }
 
 async function updateViolation(req, res) {
@@ -138,6 +193,21 @@ async function deleteViolation(req, res) {
 
   if (violation.reportedBy.toString() !== req.user.id) {
     return res.status(403).json({ message: 'You can delete only your own reports' });
+  }
+
+  if (violation.evidence?.filename) {
+    const evidencePath = path.resolve(uploadsDirectory, violation.evidence.filename);
+    if (!evidencePath.startsWith(`${uploadsDirectory}${path.sep}`)) {
+      return res.status(500).json({ message: 'Stored evidence path is invalid' });
+    }
+    try {
+      await fs.promises.unlink(evidencePath);
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        console.error(error);
+        return res.status(500).json({ message: 'Could not remove report evidence' });
+      }
+    }
   }
 
   await violation.deleteOne();

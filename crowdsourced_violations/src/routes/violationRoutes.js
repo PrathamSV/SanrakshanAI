@@ -17,10 +17,13 @@ const router = express.Router();
 const uploadDirectory = path.join(__dirname, '..', '..', 'uploads');
 fs.mkdirSync(uploadDirectory, { recursive: true });
 const upload = multer({
-  dest: uploadDirectory,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, callback) => {
-    callback(null, ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype));
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      return callback(new Error('Evidence must be a JPEG, PNG, or WebP image'));
+    }
+    return callback(null, true);
   }
 });
 
