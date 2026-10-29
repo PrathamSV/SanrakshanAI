@@ -26,6 +26,16 @@ Create `.env` and copy `.env.example` into it and replace the placeholder projec
 streamlit run app.py
 ```
 
+### Community violation reports
+
+The Streamlit app can connect to the optional Express/MongoDB service in [`crowdsourced_violations`](./crowdsourced_violations). Copy its `.env.example` to `.env`, start MongoDB, install the Node dependencies, and run the API:
+
+```powershell
+cd crowdsourced_violations
+npm install
+npm run dev
+```
+
 ### Problem Statement:
 
 Supports SDG 6 - Clean Water, SDG - 11 Sustainable Communities, SDG 13 - Climate Action.

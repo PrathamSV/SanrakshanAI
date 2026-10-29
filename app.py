@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 import base64
 import html
 import os
@@ -22,6 +23,18 @@ from algorithms.water_quality import run_water_quality
 from geocode import geocode, parse_latlon
 from map_ui import extract_click, fit_bounds_once, is_new_click, render_map, zoom_for_radius
 from report import build_report_pdf
+from crowdsourced_client import (
+    ViolationsApiError,
+    create_violation,
+    current_user,
+    delete_violation,
+    fetch_evidence,
+    list_violations,
+    login,
+    public_evidence_url,
+    register,
+    update_violation,
+)
 
 load_dotenv()
 
@@ -276,7 +289,15 @@ def render_swipe_comparison(comparison: dict) -> None:
 
 def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     st.sidebar.header("Analysis Controls")
-    latitude = st.sidebar.number_input("Latitude", value=DEFAULT_LATITUDE, format="%.6f", key="lat_input"); longitude = st.sidebar.number_input("Longitude", value=DEFAULT_LONGITUDE, format="%.6f", key="lon_input")
+    st.session_state.setdefault("lat_input", DEFAULT_LATITUDE)
+    st.session_state.setdefault("lon_input", DEFAULT_LONGITUDE)
+    latitude = st.sidebar.number_input("Latitude", format="%.6f", key="lat_input"); longitude = st.sidebar.number_input("Longitude", format="%.6f", key="lon_input")
+    analysis_type = st.sidebar.radio("Analysis Type", ["Deforestation Detection", "Mine Detection", "Forest Fire Detection", "Air Quality Monitoring", "Water Quality Monitoring"], key="analysis_type", help=HELP["analysis_type"])
+    maximum = 10_000 if analysis_type == "Water Quality Monitoring" else 3_000
+    if st.session_state.get("radius_input", DEFAULT_RADIUS_METERS) > maximum:
+        st.session_state["radius_input"] = maximum
+    radius = st.sidebar.slider("Radius (meters)", 250, maximum, min(DEFAULT_RADIUS_METERS, maximum), 50, key="radius_input", help=HELP["radius"])
+    auto_after_click = st.sidebar.checkbox("Analyze automatically after click", value=False)
     with st.sidebar.form("place_search"):
         place = st.text_input("Place search or lat, lon", help="Coordinates are latitude, longitude.")
         india = st.checkbox("Prefer India results", value=True)
@@ -294,12 +315,6 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
         chosen = st.sidebar.selectbox("Search results", choices, format_func=lambda x: x["display_name"], key="place_choice")
         if st.sidebar.button("Use selected place"):
             st.session_state["pending_location"] = (chosen["lat"], chosen["lon"]); st.session_state.pop("geocode_choices", None); st.rerun()
-    previous_type = st.session_state.get("analysis_type", "Deforestation Detection")
-    maximum = 10_000 if previous_type == "Water Quality Monitoring" else 3_000
-    if st.session_state.get("radius_input", DEFAULT_RADIUS_METERS) > maximum:
-        st.session_state["radius_input"] = maximum
-    radius = st.sidebar.slider("Radius (meters)", 250, maximum, min(DEFAULT_RADIUS_METERS, maximum), 50, key="radius_input", help=HELP["radius"])
-    analysis_type = st.sidebar.radio("Analysis Type", ["Deforestation Detection", "Mine Detection", "Forest Fire Detection", "Air Quality Monitoring", "Water Quality Monitoring"], key="analysis_type", help=HELP["analysis_type"])
     fast_detection = st.sidebar.toggle("Fast detection", value=False, help=HELP["fast_detection"])
     if fast_detection:
         st.sidebar.caption("Coarse recent-change triage shown as hotspots only: about 60 m for Sentinel-2 land/water screens, 1 km for FIRMS fire alerts, and 2 km for Sentinel-5P NO2. Hotspots are not boundaries.")
@@ -347,7 +362,7 @@ def approximate_boundary_area_ha(feature_collection: dict) -> float:
             total += -area if ring_index else area
     return max(0.0, total / 10_000)
 
-def render_interactive_map(request: AnalysisRequest, result: dict | None) -> None:
+def render_interactive_map(request: AnalysisRequest, result: dict | None, violations: list[dict]) -> bool:
     overlays = (result or {}).get("overlays", [])
     air_footprint = None
     if request.analysis_type == "Air Quality Monitoring" and result and result.get("fast_detection"):
@@ -371,10 +386,10 @@ def render_interactive_map(request: AnalysisRequest, result: dict | None) -> Non
             }
     analysed_pin = None if not result else [result["inputs"]["latitude"], result["inputs"]["longitude"]]
     try:
-        returned = render_map({"pin": [request.latitude, request.longitude], "radius": request.radius, "view": st.session_state.get("map_view", {"center":[request.latitude, request.longitude], "zoom":5}), "overlays": overlays, "hotspots": (result or {}).get("hotspots", []), "air_footprint": air_footprint, "analysed_pin": analysed_pin, "enable_draw": True}, "monitoring_map")
+        returned = render_map({"pin": [request.latitude, request.longitude], "radius": request.radius, "view": st.session_state.get("map_view", {"center":[request.latitude, request.longitude], "zoom":5}), "overlays": overlays, "hotspots": (result or {}).get("hotspots", []), "violations": violations, "air_footprint": air_footprint, "analysed_pin": analysed_pin, "enable_draw": True}, "monitoring_map")
     except Exception as exc:
         st.warning(f"Map unavailable: {exc}")
-        return
+        return False
     click = extract_click(returned)
     if is_new_click(click, st.session_state.get("map_last_applied_click")):
         st.session_state["map_last_applied_click"] = click
@@ -396,6 +411,140 @@ def render_interactive_map(request: AnalysisRequest, result: dict | None) -> Non
         st.warning("Results shown are for the previous location. Click Analyze to update.")
     if overlays:
         st.caption("Result layers use expiring Earth Engine tile URLs. If layers stop loading, they may have expired; click Analyze again.")
+
+
+def render_auth_panel() -> str | None:
+    token = st.session_state.get("violations_token")
+    with st.sidebar.expander("Community Reports", expanded=not bool(token)):
+        if token:
+            try:
+                user = current_user(token)["user"]
+                st.session_state["violations_user"] = user
+            except ViolationsApiError:
+                st.session_state.pop("violations_token", None)
+                st.session_state.pop("violations_user", None)
+                st.warning("Your community reports session expired. Please log in again.")
+                return None
+            st.success(f"Signed in as {user.get('name', 'user')}")
+            if st.button("Log out", key="violations_logout"):
+                st.session_state.pop("violations_token", None)
+                st.session_state.pop("violations_user", None)
+                st.rerun()
+            return token
+        mode = st.radio("Account action", ["Log in", "Register"], horizontal=True, key="violations_auth_mode")
+        with st.form("violations_auth"):
+            name = st.text_input("Name") if mode == "Register" else ""
+            email = st.text_input("Email")
+            password = st.text_input("Password", type="password")
+            submitted = st.form_submit_button(mode)
+        if submitted:
+            try:
+                response = register(name, email, password) if mode == "Register" else login(email, password)
+                st.session_state["violations_token"] = response["token"]
+                st.session_state["violations_user"] = response["user"]
+                st.rerun()
+            except (ViolationsApiError, KeyError) as exc:
+                st.error(str(exc))
+    return None
+
+
+def render_violation_report_form(request: AnalysisRequest, token: str | None) -> None:
+    with st.expander("Report an environmental violation"):
+        if not token:
+            st.info("Log in from the sidebar to submit a report.")
+            return
+        with st.form("create_violation"):
+            title = st.text_input("Title")
+            category = st.selectbox("Category", ["illegal_dumping", "water_pollution", "air_pollution", "deforestation", "noise_pollution", "wildlife", "chemical_spill", "construction", "sewage", "other"], format_func=lambda value: value.replace("_", " ").title())
+            description = st.text_area("Description", help="Describe what was observed, including useful context.")
+            col1, col2 = st.columns(2)
+            latitude = col1.number_input("Latitude", value=float(request.latitude), format="%.6f")
+            longitude = col2.number_input("Longitude", value=float(request.longitude), format="%.6f")
+            address = st.text_input("Address (optional)")
+            observed_at = st.date_input("Observed date")
+            evidence = st.file_uploader("Evidence photo (optional)", type=["jpg", "jpeg", "png", "webp"])
+            submitted = st.form_submit_button("Submit report")
+        if submitted:
+            report = {"title": title, "description": description, "category": category, "address": address, "observedAt": observed_at.isoformat(), "location": json.dumps({"type": "Point", "coordinates": [longitude, latitude]})}
+            try:
+                result = create_violation(report, token, evidence)
+                st.success(f"Report submitted: {result['violation']['_id']}")
+                st.rerun()
+            except ViolationsApiError as exc:
+                st.error(str(exc))
+
+
+def render_my_reports(token: str | None) -> None:
+    if not token:
+        return
+    with st.expander("Manage my reports"):
+        try:
+            reports = list_violations(token=token, mine=True)
+        except ViolationsApiError as exc:
+            st.warning(str(exc))
+            return
+        for report in reports:
+            report_label = f"{report['title']} · {report['category'].replace('_', ' ').title()}"
+            with st.expander(report_label, expanded=False):
+                st.caption(report.get("description", ""))
+                evidence = report.get("evidence") or {}
+                if evidence.get("filename"):
+                    try:
+                        evidence_bytes, evidence_type = fetch_evidence(report["_id"])
+                        st.image(
+                            evidence_bytes,
+                            caption=evidence.get("originalName", "Uploaded evidence"),
+                            width=280,
+                        )
+                        st.caption(f"Evidence type: {evidence_type}")
+                    except ViolationsApiError as exc:
+                        st.warning(f"Could not load evidence: {exc}")
+                with st.expander("Edit report", expanded=False):
+                    location = report.get("location", {}).get("coordinates", [0.0, 0.0])
+                    try:
+                        observed = date.fromisoformat(str(report.get("observedAt", ""))[:10])
+                    except ValueError:
+                        observed = date.today()
+                    with st.form(f"edit_violation_{report['_id']}"):
+                        edited_title = st.text_input("Title", value=report.get("title", ""))
+                        edited_category = st.selectbox(
+                            "Category",
+                            ["illegal_dumping", "water_pollution", "air_pollution", "deforestation", "noise_pollution", "wildlife", "chemical_spill", "construction", "sewage", "other"],
+                            index=["illegal_dumping", "water_pollution", "air_pollution", "deforestation", "noise_pollution", "wildlife", "chemical_spill", "construction", "sewage", "other"].index(report.get("category", "other")),
+                            format_func=lambda value: value.replace("_", " ").title(),
+                        )
+                        edited_description = st.text_area("Description", value=report.get("description", ""))
+                        col1, col2 = st.columns(2)
+                        edited_latitude = col1.number_input("Latitude", value=float(location[1]), format="%.6f")
+                        edited_longitude = col2.number_input("Longitude", value=float(location[0]), format="%.6f")
+                        edited_address = st.text_input("Address (optional)", value=report.get("address", ""))
+                        edited_observed = st.date_input("Observed date", value=observed)
+                        updated = st.form_submit_button("Save changes")
+                    if updated:
+                        try:
+                            update_violation(
+                                report["_id"],
+                                {
+                                    "title": edited_title,
+                                    "description": edited_description,
+                                    "category": edited_category,
+                                    "address": edited_address,
+                                    "observedAt": edited_observed.isoformat(),
+                                    "location": {"type": "Point", "coordinates": [edited_longitude, edited_latitude]},
+                                },
+                                token,
+                            )
+                            st.success("Report updated.")
+                            st.rerun()
+                        except ViolationsApiError as exc:
+                            st.error(str(exc))
+                if st.button("Delete report", key=f"delete_{report['_id']}"):
+                    try:
+                        delete_violation(report["_id"], token)
+                        st.success("Report deleted.")
+                        st.rerun()
+                    except ViolationsApiError as exc:
+                        st.error(str(exc))
 
 def run_selected_analysis(request: AnalysisRequest, lease_geojson: dict | None) -> dict:
     if request.fast_detection:
@@ -584,6 +733,15 @@ def render_report_actions(result: dict, sidebar: bool = False) -> None:
 def main() -> None:
     apply_pending_location()
     st.title(APP_TITLE); st.session_state.setdefault("analysis_result", None)
+    token = render_auth_panel()
+    try:
+        violations = list_violations(token=token)
+        for violation in violations:
+            if (violation.get("evidence") or {}).get("filename"):
+                violation["evidence_url"] = public_evidence_url(violation["_id"])
+    except ViolationsApiError as exc:
+        violations = []
+        st.sidebar.info(f"Community reports unavailable: {exc}")
     if st.query_params.get("debug") == "1":
         st.session_state["_rerun_count"] = st.session_state.get("_rerun_count", 0) + 1
         st.caption(f"Debug: script reruns this session: {st.session_state['_rerun_count']}")
@@ -591,7 +749,10 @@ def main() -> None:
     except Exception as exc: st.error(f"Earth Engine initialization failed: {exc}"); st.stop()
     result = st.session_state.get("analysis_result")
     request = render_sidebar(result)
-    render_interactive_map(request, result)
+    auto_from_map = render_interactive_map(request, result, violations)
+    render_violation_report_form(request, token)
+    render_my_reports(token)
+    if auto_from_map or st.session_state.pop("auto_analyze_pending", False): request.analyze_clicked = True
     if request.analyze_clicked:
         try: lease = st.session_state.get("lease_geojson") or (parse_lease_geojson(request.lease_bytes) if request.lease_bytes else None)
         except ValueError as exc: st.error(str(exc)); return

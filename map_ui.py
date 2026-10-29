@@ -167,6 +167,27 @@ def build_map(state: dict) -> folium.Map:
             folium.CircleMarker([hotspot["lat"], hotspot["lon"]], radius=5, color="red", fill=True, tooltip=tip).add_to(map_object)
         except (KeyError, TypeError, ValueError):
             continue
+    for report in state.get("violations", []):
+        try:
+            coordinates = report["location"]["coordinates"]
+            longitude, latitude = float(coordinates[0]), float(coordinates[1])
+            title = escape(str(report.get("title", "Community report")))
+            category = escape(str(report.get("category", "other")).replace("_", " ").title())
+            description = escape(str(report.get("description", ""))[:240])
+            reporter = escape(str((report.get("reportedBy") or {}).get("name", "Community member")))
+            evidence_url = report.get("evidence_url")
+            image = ""
+            if isinstance(evidence_url, str) and evidence_url:
+                image = f"<br><img src='{escape(evidence_url, quote=True)}' alt='Uploaded evidence' style='max-width:280px;max-height:180px'>"
+            popup = f"<b>{title}</b><br>{category}<br>{description}{image}<br><small>Reported by {reporter}<br>Community report — requires verification</small>"
+            folium.Marker(
+                [latitude, longitude],
+                popup=folium.Popup(popup, max_width=320),
+                tooltip=f"Community report: {title}",
+                icon=folium.Icon(color="orange", icon="warning-sign"),
+            ).add_to(map_object)
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
 
     if state.get("enable_draw", True):
         Draw(export=False, draw_options={"polygon": True, "rectangle": True, "polyline": False, "circle": False, "marker": False, "circlemarker": False}, edit_options={"edit": True, "remove": True}).add_to(map_object)
