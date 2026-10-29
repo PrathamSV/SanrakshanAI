@@ -20,6 +20,8 @@ from algorithms.legality import parse_lease_geojson
 from algorithms.mine_detection import run_mine_detection
 from algorithms.reference import panel as reference_panel
 from algorithms.water_quality import run_water_quality
+from algorithms.river_core import parse_river_drawings, window_area_km2
+from algorithms.river_quality import RIVER_SCALE_M, run_river_quality
 from geocode import geocode, parse_latlon
 from map_ui import extract_click, fit_bounds_once, is_new_click, render_map, zoom_for_radius
 from report import build_report_pdf
@@ -74,6 +76,7 @@ HELP = {
     "assessment": "A triage label that helps decide what to review first. It is based only on the displayed satellite screening signals and is not a legal, safety, or field-risk determination.",
     "timeline": "The available data periods and the time this screening was generated. These are evidence records, not a reconstruction of when an event began.",
     "comparison": "A visual comparison of two cloud-screened Sentinel-2 median composites. It can reveal potential land change, but season, crop cycles, atmospheric conditions, or residual cloud can also change the image.",
+    "river": "River mode maps water at a fixed 10 m scale inside a drawn search rectangle and/or along anchor points, cuts the river into short segments, and compares each segment with the rest of the river and with itself in earlier years. Indicators are relative satellite signals, not laboratory measurements.",
     "fast_detection": "A deliberately coarse, recent-change screen. It uses broad translucent hotspots for prioritisation, not precise boundaries or confirmed impacts. Run the full analysis before acting on a finding.",
 }
 GAS_HELP = {
@@ -90,6 +93,11 @@ class AnalysisRequest:
     latitude: float; longitude: float; radius: int; analysis_type: str; analyze_clicked: bool
     legality_enabled: bool; water_buffer_m: int; lease_bytes: bytes | None; fire_window_days: int
     gases: tuple[str, ...]; years_back: int; fast_detection: bool
+    water_mode: str = "Water body"; river_corridor_m: int = 600; river_segment_m: int = 500
+
+    @property
+    def river(self) -> bool:
+        return self.analysis_type == "Water Quality Monitoring" and self.water_mode == "River"
 
 @st.cache_resource(show_spinner=False)
 def initialize_earth_engine() -> bool:
@@ -100,7 +108,24 @@ def initialize_earth_engine() -> bool:
     ee.Initialize(project=project)
     return True
 
+def fmt(value: float | int | None, digits: int = 3, suffix: str = "") -> str:
+    return "n/a" if value is None else f"{value:.{digits}f}{suffix}"
+
+
 def render_metrics(result: dict) -> None:
+    if result.get("river"):
+        s = result.get("stats", {})
+        cols = st.columns(4)
+        cols[0].metric("River length analysed", fmt(s.get("river_length_km"), 2, " km"), help=HELP["river"])
+        cols[1].metric("Segments with detected water", f"{s.get('segments_analysed', 0)} of {s.get('segments_total', 0)}", help="Every segment with detected river water is analysed. Small samples and partial cloud coverage lower confidence without hiding readings.")
+        cols[2].metric("Water area now", fmt(s.get("water_area_now_ha"), 2, " ha"), None if s.get("water_area_then_ha") is None or s.get("water_area_now_ha") is None else f"{s['water_area_now_ha'] - s['water_area_then_ha']:+.2f} ha vs then", help="Water mapped inside the river segments at 10 m.")
+        cols[3].metric("Channel change", f"+{fmt(s.get('water_gained_ha'), 2)} / -{fmt(s.get('water_lost_ha'), 2)} ha", help="Area that became water, and area that stopped being water, between the oldest period and now (both cloud-free).")
+        cols = st.columns(3)
+        for col, label, key, help_text in zip(cols, ("Turbidity (NDTI)", "Chlorophyll (NDCI)", "Sediment proxy (red reflectance)"), ("turbidity", "chlorophyll", "sediment"), (HELP["ndti"], HELP["ndci"], HELP["red_reflectance"])):
+            now, then = s.get(f"{key}_now"), s.get(f"{key}_then")
+            change = s.get(f"{key}_change")
+            col.metric(label, fmt(now, 6), None if change is None else f"{change:+.6g} vs then", delta_color="inverse", help=help_text + " Change is averaged over segments with a reading at both dates, weighted by their smaller water area.")
+        return
     if result.get("fast_detection"):
         labels = {
             "hotspot_source_area_ha": ("Hotspot source area", "ha"),
@@ -192,6 +217,14 @@ def assessment_summary(result: dict) -> tuple[str, str, str]:
         if unusual:
             return "Review", f"Unusually high satellite-column values were found for {', '.join(unusual)} against their local histories.", "Check wind, nearby sources, and ground monitors before attributing a cause."
         return "Low", "No selected gas is unusually high against its available local history.", "Use the time series to continue monitoring; columns are not AQI values."
+    if result.get("river"):
+        flagged = [row for row in result.get("segments", []) if row.get("flags")]
+        if result.get("water_body", {}).get("status") != "ok":
+            return "Unavailable", "No river water was detected in the available current imagery.", "Check the window covers the river, add anchor points on the water, or widen the corridor."
+        if flagged:
+            kinds = sorted({flag for row in flagged for flag in row["flags"]})
+            return "Review", f"{len(flagged)} river segment(s) were flagged: {'; '.join(kinds)}.", "Inspect the flagged segments in the swipe imagery and, where it matters, take water samples before attributing a cause."
+        return "Measured", "River readings and every available signed change are shown below, including small and zero changes.", "Read the confidence and comparison notes alongside each value; unavailable comparisons are explained."
     body = result.get("water_body", {})
     ndci = result.get("indicators", {}).get("NDCI", {})
     if body.get("status") != "ok":
@@ -240,6 +273,9 @@ def render_evidence_timeline(result: dict) -> None:
     elif kind == "Air Quality Monitoring":
         windows = sorted({str(item.get("headline_window")) for item in result.get("gases", {}).values() if item.get("headline_window")})
         rows.append({"Stage": "Current satellite-column window", "When": "; ".join(windows) or "Not available", "Record": "Current gas-window summaries compared with local history."})
+    elif result.get("river"):
+        for period in result.get("periods", []):
+            rows.append({"Stage": f"River period: {period['label']}", "When": f"{period['start']} to {period['end']}", "Record": f"{period.get('scenes', 0)} Sentinel-2 scene(s); water re-mapped at {RIVER_SCALE_M} m for this period."})
     elif kind == "Water Quality Monitoring":
         limits = meta.get("data_limits", {}).get("S2", {})
         rows.append({"Stage": "Optical data availability", "When": f"{limits.get('first', 'Not supplied')} to {limits.get('last', 'Not supplied')}", "Record": "Sentinel-2 availability used for the water-indicator history."})
@@ -295,10 +331,19 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     st.session_state.setdefault("lon_input", DEFAULT_LONGITUDE)
     latitude = st.sidebar.number_input("Latitude", format="%.6f", key="lat_input"); longitude = st.sidebar.number_input("Longitude", format="%.6f", key="lon_input")
     analysis_type = st.sidebar.radio("Analysis Type", ["Deforestation Detection", "Mine Detection", "Forest Fire Detection", "Air Quality Monitoring", "Water Quality Monitoring"], key="analysis_type", help=HELP["analysis_type"])
+    water_mode = "Water body"
+    if analysis_type == "Water Quality Monitoring":
+        water_mode = st.sidebar.radio("Water target", ["Water body", "River"], key="water_mode", horizontal=True, help=HELP["river"])
+    river = analysis_type == "Water Quality Monitoring" and water_mode == "River"
     maximum = 10_000 if analysis_type == "Water Quality Monitoring" else 3_000
     if st.session_state.get("radius_input", DEFAULT_RADIUS_METERS) > maximum:
         st.session_state["radius_input"] = maximum
-    radius = st.sidebar.slider("Radius (meters)", 250, maximum, min(DEFAULT_RADIUS_METERS, maximum), 50, key="radius_input", help=HELP["radius"])
+    if river:
+        radius = int(st.session_state.get("radius_input", DEFAULT_RADIUS_METERS))
+        corridor_m, segment_m = render_river_controls(latitude, longitude)
+    else:
+        radius = st.sidebar.slider("Radius (meters)", 250, maximum, min(DEFAULT_RADIUS_METERS, maximum), 50, key="radius_input", help=HELP["radius"])
+        corridor_m, segment_m = 600, 500
     auto_after_click = st.sidebar.checkbox("Analyze automatically after click", value=False)
     with st.sidebar.form("place_search"):
         place = st.text_input("Place search or lat, lon", help="Coordinates are latitude, longitude.")
@@ -317,7 +362,9 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
         chosen = st.sidebar.selectbox("Search results", choices, format_func=lambda x: x["display_name"], key="place_choice")
         if st.sidebar.button("Use selected place"):
             st.session_state["pending_location"] = (chosen["lat"], chosen["lon"]); st.session_state.pop("geocode_choices", None); st.rerun()
-    fast_detection = st.sidebar.toggle("Fast detection", value=False, help=HELP["fast_detection"])
+    fast_detection = False if river else st.sidebar.toggle("Fast detection", value=False, help=HELP["fast_detection"])
+    if river:
+        st.sidebar.caption("Fast detection does not apply to river mode, which always runs at 10 m.")
     if fast_detection:
         st.sidebar.caption("Coarse recent-change triage shown as hotspots only: about 60 m for Sentinel-2 land/water screens, 1 km for FIRMS fire alerts, and 2 km for Sentinel-5P NO2. Hotspots are not boundaries.")
     fire_window = st.sidebar.slider("Fire window (days)", 1, 30, 7) if analysis_type == "Forest Fire Detection" and not fast_detection else 7
@@ -341,7 +388,46 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     if active_result:
         with st.sidebar.expander("Report", expanded=False):
             render_report_actions(active_result, sidebar=True)
-    return AnalysisRequest(latitude, longitude, radius, analysis_type, st.sidebar.button("Run fast detection" if fast_detection else "Analyze", type="primary", width="stretch"), enabled, buffer, upload.getvalue() if upload else None, fire_window, gases, years_back, fast_detection)
+    return AnalysisRequest(latitude, longitude, radius, analysis_type, st.sidebar.button("Run fast detection" if fast_detection else ("Analyze river" if river else "Analyze"), type="primary", width="stretch"), enabled, buffer, upload.getvalue() if upload else None, fire_window, gases, years_back, fast_detection, water_mode, corridor_m, segment_m)
+
+
+def parse_anchor_text(text: str) -> tuple[list[tuple[float, float]], list[str]]:
+    anchors, bad = [], []
+    for line in (text or "").splitlines():
+        if not line.strip():
+            continue
+        point = parse_latlon(line)
+        (anchors.append(point) if point else bad.append(line))
+    return anchors, bad
+
+
+def render_river_controls(latitude: float, longitude: float) -> tuple[int, int]:
+    """River inputs: a drawn search rectangle and/or anchor points along the river."""
+    pending = st.session_state.pop("pending_river_text", None)
+    if pending is not None:
+        st.session_state["river_anchor_text"] = pending
+    with st.sidebar.expander("River inputs", expanded=True):
+        st.caption("Use the map's rectangle tool to draw a search window around the river, and/or mark anchor points along it (map marker or line tool, the button below, or one 'lat, lon' per line, upstream to downstream). Map drawings replace this list; you can edit it afterwards.")
+        text = st.text_area("Anchor points (lat, lon per line)", key="river_anchor_text", height=110)
+        add_col, clear_col = st.columns(2)
+        if add_col.button("Add map pin", key="river_add_pin", help="Append the current pin (click the map to move it) as the next anchor."):
+            st.session_state["pending_river_text"] = (text.rstrip() + "\n" if text.strip() else "") + f"{latitude:.6f}, {longitude:.6f}"
+            st.rerun()
+        if clear_col.button("Clear inputs", key="river_clear"):
+            st.session_state["pending_river_text"] = ""
+            st.session_state.pop("river_window", None)
+            st.rerun()
+        anchors, bad = parse_anchor_text(text)
+        if bad:
+            st.warning(f"Ignored {len(bad)} line(s) that are not 'lat, lon'.")
+        window = st.session_state.get("river_window")
+        st.caption(f"Search window: {window_area_km2(window):.2f} km2" if window else "No search window drawn.")
+        st.caption(f"{len(anchors)} anchor point(s).")
+        corridor_m = st.slider("Corridor width along anchors (m)", 100, 3_000, 600, 50, key="river_corridor", help="Total width of the strip searched around the anchor line. Make it wider if the river migrates.")
+        segment_m = st.slider("Segment length (m)", 200, 2_000, 500, 50, key="river_segment", help="The river is cut into pieces of about this length; each piece is compared with the others and with its own past.")
+        st.caption(f"River analysis uses a {RIVER_SCALE_M} m grid and retains every detected water pixel. Small samples receive lower confidence.")
+    st.session_state["river_anchors"] = anchors
+    return corridor_m, segment_m
 
 def apply_pending_location() -> None:
     location = st.session_state.pop("pending_location", None)
@@ -386,9 +472,10 @@ def render_interactive_map(request: AnalysisRequest, result: dict | None, violat
                 "radius_m": result.get("inputs", {}).get("footprint_m", {}).get(selected_gas),
                 "gas": selected_gas,
             }
-    analysed_pin = None if not result else [result["inputs"]["latitude"], result["inputs"]["longitude"]]
+    analysed_pin = None if not result or result.get("river") else [result["inputs"]["latitude"], result["inputs"]["longitude"]]
     try:
-        returned = render_map({"pin": [request.latitude, request.longitude], "radius": request.radius, "view": st.session_state.get("map_view", {"center":[request.latitude, request.longitude], "zoom":5}), "overlays": overlays, "hotspots": (result or {}).get("hotspots", []), "violations": violations, "air_footprint": air_footprint, "analysed_pin": analysed_pin, "enable_draw": True}, "monitoring_map")
+        river_state = {"draw_mode": "river", "river_window": st.session_state.get("river_window"), "river_anchors": st.session_state.get("river_anchors", [])} if request.river else {}
+        returned = render_map({**river_state, "pin": [request.latitude, request.longitude], "radius": request.radius, "view": st.session_state.get("map_view", {"center":[request.latitude, request.longitude], "zoom":5}), "overlays": overlays, "hotspots": (result or {}).get("hotspots", []), "violations": violations, "air_footprint": air_footprint, "analysed_pin": analysed_pin, "enable_draw": True}, "monitoring_map")
     except Exception as exc:
         st.warning(f"Map unavailable: {exc}")
         return False
@@ -398,7 +485,17 @@ def render_interactive_map(request: AnalysisRequest, result: dict | None, violat
         st.session_state["pending_location"] = click
         st.rerun()
     drawings = (returned or {}).get("all_drawings") or []
-    if drawings:
+    if drawings and request.river:
+        digest = __import__("hashlib").sha256(json.dumps(drawings, sort_keys=True).encode()).hexdigest()
+        if st.session_state.get("river_drawings_digest") != digest:
+            st.session_state["river_drawings_digest"] = digest
+            parsed = parse_river_drawings(drawings)
+            if parsed["window"]:
+                st.session_state["river_window"] = parsed["window"]
+            if parsed["anchors"]:
+                st.session_state["pending_river_text"] = "\n".join(f"{lat:.6f}, {lon:.6f}" for lat, lon in parsed["anchors"])
+            st.rerun()
+    elif drawings:
         latest = drawings[-1]
         try:
             parsed = parse_lease_geojson(json.dumps(latest).encode())
@@ -409,7 +506,7 @@ def render_interactive_map(request: AnalysisRequest, result: dict | None, violat
         except ValueError as exc: st.warning(f"Drawn boundary ignored: {exc}")
     if st.session_state.get("lease_source") == "drawn boundary" and st.button("Clear drawn boundary", key="clear_drawn_boundary"):
         st.session_state.pop("lease_geojson", None); st.session_state.pop("lease_source", None); st.rerun()
-    if result and (round(result["inputs"]["latitude"],6), round(result["inputs"]["longitude"],6), result["inputs"].get("radius_meters")) != (round(request.latitude,6), round(request.longitude,6), request.radius):
+    if result and not result.get("river") and (round(result["inputs"]["latitude"],6), round(result["inputs"]["longitude"],6), result["inputs"].get("radius_meters")) != (round(request.latitude,6), round(request.longitude,6), request.radius):
         st.warning("Results shown are for the previous location. Click Analyze to update.")
     if overlays:
         st.caption("Result layers use expiring Earth Engine tile URLs. If layers stop loading, they may have expired; click Analyze again.")
@@ -563,6 +660,8 @@ def render_my_reports(token: str | None) -> None:
                         st.error(str(exc))
 
 def run_selected_analysis(request: AnalysisRequest, lease_geojson: dict | None) -> dict:
+    if request.river:
+        return run_river_quality(st.session_state.get("river_anchors", []), st.session_state.get("river_window"), request.river_corridor_m, request.river_segment_m, request.years_back)
     if request.fast_detection:
         return run_fast_detection(request.analysis_type, request.latitude, request.longitude, request.radius)
     options = {"enabled": request.legality_enabled, "water_buffer_m": request.water_buffer_m, "lease_geojson": lease_geojson}
@@ -704,6 +803,84 @@ def render_monitoring(result: dict) -> None:
                 st.caption("Red reflectance is shown separately because its scale differs from the relative indices.")
                 st.line_chart(frame.set_index("month")[["red_reflectance"]], height=180)
 
+def render_river(result: dict) -> None:
+    """River results: segment-by-segment comparison, along-river profiles, history, anchors, swipe."""
+    render_reference("water")
+    periods = result.get("periods", [])
+    then_label = periods[-1]["label"] if periods else "then"
+    st.info(f"Every detected river segment is analysed, with all available signed changes shown since {then_label}. Small samples and limited coverage lower confidence without hiding results. NDTI, NDCI and red reflectance are relative satellite signals.", icon="🌊")
+    st.caption("Map colours show segment-average change: blue = decrease, red = increase. The colour scale adapts to this reach, so check the numerical values for magnitude. The 10 m grid includes resampled 20 m bands for NDCI and the water-mask guard.")
+    segments = result.get("segments", [])
+    if result.get("water_body", {}).get("status") != "ok" or not segments:
+        st.warning("No river water was detected in the available current imagery. Any previous water readings are retained below.")
+    low_confidence = result.get("stats", {}).get("low_confidence_segments", 0)
+    if low_confidence:
+        st.caption(f"{low_confidence} current segment reading(s) have low confidence. Their measurements remain visible.")
+    if segments:
+        st.subheader("Segment comparison", help="Change = current minus comparison signal in each segment. Every measurable change is shown, including decreases and zero change. Flags only highlight larger changes.")
+        table = pd.DataFrame([{
+            "Segment": row["id"], "From km": row["start_km"], "To km": row["end_km"],
+            "Water now (ha)": row["water_now_ha"], f"Water {then_label} (ha)": row["water_then_ha"],
+            "Turbidity now": row["turbidity_now"], "Turbidity change": row["turbidity_change"],
+            "Chlorophyll now": row["chlorophyll_now"], "Chlorophyll change": row["chlorophyll_change"],
+            "Sediment now": row["sediment_now"], "Sediment change": row["sediment_change"],
+            "Water pixels now (equivalent)": row.get("water_pixels_now"),
+            "Confidence now": row.get("confidence_now"), "Confidence then": row.get("confidence_then"),
+            "Comparison note": row.get("comparison_note"), "Confidence note": row.get("confidence_note"),
+            "Flags": "; ".join(row["flags"]),
+        } for row in segments])
+        text_columns = {"Segment", "Flags", "Confidence now", "Confidence then", "Comparison note", "Confidence note"}
+        number = {column: st.column_config.NumberColumn(format="%+.6e" if column.endswith("change") else "%.6f") for column in table.columns if column not in text_columns}
+        st.dataframe(table, hide_index=True, width="stretch", column_config={**number, "Flags": st.column_config.TextColumn(width="large")})
+        new_water = [row for row in segments if row.get("new_water_area_ha", 0) > 0]
+        if new_water:
+            st.subheader("New-water comparison", help="Green channel-change areas were not water at the comparison date. Their current optical signal is compared with current stable water in the same segment, or elsewhere in the selected reach.")
+            st.caption("Differences below compare water in the current composite. A missing stable-water reference is left unavailable.")
+            new_table = pd.DataFrame([{
+                "Segment": row["id"], "New water (ha)": row["new_water_area_ha"],
+                **{f"{label} now": row.get(f"new_water_{key}_now") for key, label in (("turbidity", "NDTI"), ("chlorophyll", "NDCI"), ("sediment", "Red reflectance"))},
+                **{f"{label} vs stable": row.get(f"new_water_{key}_vs_stable") for key, label in (("turbidity", "NDTI"), ("chlorophyll", "NDCI"), ("sediment", "Red reflectance"))},
+                "Reference": "; ".join(f"{key}: {row.get(f'new_water_{key}_reference', 'unavailable')}" for key in ("turbidity", "chlorophyll", "sediment")),
+            } for row in new_water])
+            st.dataframe(new_table, hide_index=True, width="stretch", column_config={column: st.column_config.NumberColumn(format="%+.6e" if column.endswith("vs stable") else "%.6f") for column in new_table if column not in {"Segment", "Reference"}})
+        profile = pd.DataFrame([{
+            "km along river": round((float(row["start_km"]) + float(row["end_km"])) / 2, 3),
+            **{f"{name} now": row[f"{name}_now"] for name in ("turbidity", "chlorophyll", "sediment")},
+            **{f"{name} {then_label}": row[f"{name}_then"] for name in ("turbidity", "chlorophyll", "sediment")},
+            "water now (ha)": row["water_now_ha"], f"water {then_label} (ha)": row["water_then_ha"],
+        } for row in segments]).set_index("km along river")
+        st.subheader("Along the river", help="Each point is one segment, plotted at its distance from the start of the river line or window.")
+        tabs = st.tabs(["Turbidity (NDTI)", "Chlorophyll (NDCI)", "Sediment proxy", "Water area"])
+        for tab, name in zip(tabs[:3], ("turbidity", "chlorophyll", "sediment")):
+            tab.line_chart(profile[[f"{name} now", f"{name} {then_label}"]], height=240)
+        tabs[3].bar_chart(profile[["water now (ha)", f"water {then_label} (ha)"]], height=240)
+    series = result.get("series", [])
+    if series:
+        st.subheader("Same season, year by year", help="River-wide averages include all detected water with a measured signal, for the same 60-day season each year.")
+        history = pd.DataFrame([{"year": row["start"][:4], "turbidity": row["turbidity"], "chlorophyll": row["chlorophyll"], "sediment": row["sediment"], "water (ha)": row["water_ha"], "scenes": row["scenes"], "segments with a reading": row["usable_segments"]} for row in reversed(series)]).set_index("year")
+        left, right = st.columns(2)
+        left.line_chart(history[["turbidity", "chlorophyll"]], height=220)
+        right.line_chart(history[["sediment"]], height=220)
+        st.dataframe(history, width="stretch", column_config={column: st.column_config.NumberColumn(format="%.6f") for column in ("turbidity", "chlorophyll", "sediment", "water (ha)")})
+    anchors = result.get("anchor_readings", [])
+    if anchors:
+        st.subheader("Anchor point readings", help="Water within 100 m of each anchor, now and in the comparison period. 'No water' means the river was not within 100 m of that point in that period.")
+        st.dataframe(pd.DataFrame([{
+            "Anchor": row["id"], "Latitude": row["lat"], "Longitude": row["lon"],
+            "Water now": "yes" if row["water_now"] else "no", f"Water {then_label}": "yes" if row["water_then"] else "no",
+            "Turbidity now": row["turbidity_now"], f"Turbidity {then_label}": row["turbidity_then"],
+            "Chlorophyll now": row["chlorophyll_now"], "Sediment now": row["sediment_now"],
+            "Confidence now": row.get("confidence_now"),
+        } for row in anchors]), hide_index=True, width="stretch")
+    comparison = result.get("temporal_comparison")
+    if comparison:
+        st.subheader(f"{then_label.capitalize()} vs now", help=HELP["comparison"])
+        st.caption(comparison["note"])
+        render_swipe_comparison(comparison)
+    if result.get("elapsed_s") is not None:
+        st.caption(f"River analysis computed in {result['elapsed_s']} s at {RIVER_SCALE_M} m (map tiles load separately).")
+
+
 def render_legality(legality: dict) -> None:
     st.subheader("Preliminary overlap screening", help=HELP["screening"])
     st.caption("Potential overlaps only - this is not a legal determination.", help=HELP["screening"])
@@ -776,18 +953,26 @@ def main() -> None:
     if request.analyze_clicked:
         try: lease = st.session_state.get("lease_geojson") or (parse_lease_geojson(request.lease_bytes) if request.lease_bytes else None)
         except ValueError as exc: st.error(str(exc)); return
-        with st.spinner(f"Running {'fast ' if request.fast_detection else ''}{request.analysis_type.lower()}..."):
+        with st.spinner("Running river monitoring at 10 m..." if request.river else f"Running {'fast ' if request.fast_detection else ''}{request.analysis_type.lower()}..."):
             try:
                 result = run_selected_analysis(request, lease); st.session_state["analysis_result"] = result; st.session_state.pop("report_pdf", None); st.session_state.pop("report_for", None)
-                st.session_state["map_view"] = fit_bounds_once(request.latitude, request.longitude, request.radius)
+                st.session_state["map_view"] = fit_bounds_once(result["inputs"]["latitude"], result["inputs"]["longitude"], result["inputs"]["radius_meters"]) if result.get("river") else fit_bounds_once(request.latitude, request.longitude, request.radius)
                 st.session_state["map_fit_result_id"] = result.get("meta", {}).get("report_id")
                 st.rerun()
             except Exception as exc: st.error(f"Analysis failed: {exc}"); st.code(traceback.format_exc()); return
     result = st.session_state.get("analysis_result")
     if result is None: st.info("Enter a location, select an analysis type, and click Analyze."); return
-    st.subheader(result["analysis_type"], help=HELP["analysis_type"]); st.caption(f"Latitude {result['inputs']['latitude']:.6f}, Longitude {result['inputs']['longitude']:.6f}, Radius {result['inputs']['radius_meters']} m", help=HELP["radius"])
+    if result.get("river"):
+        inputs = result["inputs"]
+        st.subheader("River monitoring (Water Quality)", help=HELP["river"]); st.caption(f"Centre {inputs['latitude']:.6f}, {inputs['longitude']:.6f} · input: {inputs['river_mode'].replace('+', ' + ')} · {len(inputs.get('anchors') or [])} anchor(s) · segments of about {inputs['segment_m']} m · {inputs['scale_m']} m pixels", help=HELP["river"])
+    else:
+        st.subheader(result["analysis_type"], help=HELP["analysis_type"]); st.caption(f"Latitude {result['inputs']['latitude']:.6f}, Longitude {result['inputs']['longitude']:.6f}, Radius {result['inputs']['radius_meters']} m", help=HELP["radius"])
     render_assessment_summary(result)
     render_metrics(result)
+    if result.get("river"):
+        render_river(result)
+        render_evidence_timeline(result)
+        return
     if result.get("fast_detection"):
         render_fast_detection(result)
         comparison = result.get("temporal_comparison")

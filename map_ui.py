@@ -138,7 +138,26 @@ def build_map(state: dict) -> folium.Map:
     overlays = state.get("overlays", [])
     _add_tile_layers(map_object, overlays, latitude)
 
-    folium.Circle([latitude, longitude], radius=state.get("radius", 1000), color="#00aaff", fill=False, tooltip="Selected radius").add_to(map_object)
+    river_mode = state.get("draw_mode") == "river"
+    if not river_mode:
+        folium.Circle([latitude, longitude], radius=state.get("radius", 1000), color="#00aaff", fill=False, tooltip="Selected radius").add_to(map_object)
+    window = state.get("river_window")
+    if river_mode and isinstance(window, dict):
+        try:
+            folium.Rectangle([[float(window["south"]), float(window["west"])], [float(window["north"]), float(window["east"])]],
+                             color="#2563eb", weight=2, dash_array="6,4", fill=False, tooltip="River search window").add_to(map_object)
+        except (KeyError, TypeError, ValueError):
+            pass
+    anchors = state.get("river_anchors") or []
+    if river_mode and anchors:
+        try:
+            points = [[float(lat), float(lon)] for lat, lon in anchors]
+            if len(points) >= 2:
+                folium.PolyLine(points, color="#0ea5e9", weight=2, dash_array="4,4", tooltip="River anchor line").add_to(map_object)
+            for index, point in enumerate(points, 1):
+                folium.CircleMarker(point, radius=6, color="#0369a1", fill=True, fill_opacity=0.9, tooltip=f"River anchor {index}").add_to(map_object)
+        except (TypeError, ValueError):
+            pass
     folium.Marker([latitude, longitude], tooltip=f"Selected: {latitude:.5f}, {longitude:.5f}", icon=folium.Icon(color="blue")).add_to(map_object)
     analysed = state.get("analysed_pin")
     if analysed and tuple(round(float(value), 6) for value in analysed) != (round(latitude, 6), round(longitude, 6)):
@@ -190,7 +209,13 @@ def build_map(state: dict) -> folium.Map:
             continue
 
     if state.get("enable_draw", True):
-        Draw(export=False, draw_options={"polygon": True, "rectangle": True, "polyline": False, "circle": False, "marker": False, "circlemarker": False}, edit_options={"edit": True, "remove": True}).add_to(map_object)
+        if river_mode:
+            # River mode: a rectangle is the search window; markers and line
+            # vertices become anchor points along the river.
+            options = {"polygon": False, "rectangle": True, "polyline": True, "circle": False, "marker": True, "circlemarker": False}
+        else:
+            options = {"polygon": True, "rectangle": True, "polyline": False, "circle": False, "marker": False, "circlemarker": False}
+        Draw(export=False, draw_options=options, edit_options={"edit": True, "remove": True}).add_to(map_object)
     Fullscreen().add_to(map_object)
     MeasureControl(primary_length_unit="kilometers", primary_area_unit="hectares").add_to(map_object)
     MousePosition(position="bottomright", separator=" | ", num_digits=5).add_to(map_object)

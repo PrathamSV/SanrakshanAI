@@ -156,6 +156,10 @@ def _add_detection_details(story: list, result: dict, styles: dict[str, Paragrap
         story.append(_paragraph("Fast detection is a deliberately coarse prioritisation screen. Its hotspots are not precise boundaries or confirmation of a cause, pollutant, legal breach, or on-site harm. Run the full analysis and verify material findings before acting on them.", styles["body"]))
         return
 
+    if result.get("river"):
+        _add_river_details(story, result, styles)
+        return
+
     if analysis_type == "Air Quality Monitoring":
         rows = []
         for gas, details in result.get("gases", {}).items():
@@ -203,6 +207,61 @@ def _add_detection_details(story: list, result: dict, styles: dict[str, Paragrap
         story.append(_paragraph("The confirmed-loss area is the overlap of an NDVI-loss screen and Hansen historical loss information. It is a conservative satellite-screening result, not a legal forest-boundary determination.", styles["body"]))
 
 
+def _change(now: Any, change: Any, digits: int = 6) -> str:
+    if now is None:
+        return "n/a"
+    return f"{now:.{digits}g} ({'n/a' if change is None else f'{change:+.{digits}g}'})"
+
+
+def _add_river_details(story: list, result: dict, styles: dict[str, ParagraphStyle]) -> None:
+    inputs, periods = result.get("inputs", {}), result.get("periods", [])
+    then = periods[-1].get("label", "then") if periods else "then"
+    window = inputs.get("window")
+    _add_table(story, "River input and method", ["Item", "Value"], [
+        ["Input used", str(inputs.get("river_mode", "")).replace("+", " + ")],
+        ["Anchor points", len(inputs.get("anchors") or [])],
+        ["Search window", "None" if not window else f"W {window['west']:.5f}, S {window['south']:.5f}, E {window['east']:.5f}, N {window['north']:.5f}"],
+        ["Segment length / corridor width", f"{inputs.get('segment_m')} m / {inputs.get('corridor_m')} m"],
+        ["Pixel size", f"{inputs.get('scale_m')} m (river mode only)"],
+        ["Periods (same season each year)", "; ".join(f"{p['label']}: {p['start']} to {p['end']} ({p.get('scenes', 0)} scenes)" for p in periods)],
+        ["Reading policy", "Every measured river reading and signed change is retained. Small samples and partial cloud coverage affect confidence only."],
+    ], [5 * cm, 13 * cm], styles)
+    rows = [[row.get("id"), f"{_display(row.get('start_km'), 2)}-{_display(row.get('end_km'), 2)}",
+             f"{_display(row.get('water_now_ha'), 2)} / {_display(row.get('water_then_ha'), 2)}",
+             _change(row.get("turbidity_now"), row.get("turbidity_change")),
+             _change(row.get("chlorophyll_now"), row.get("chlorophyll_change")),
+             _change(row.get("sediment_now"), row.get("sediment_change")),
+             "; ".join(row.get("flags") or []) or "-"] for row in result.get("segments", [])]
+    if rows:
+        _add_table(story, f"Segment comparison (now, change since {then})", ["Seg", "km", "Water now / then (ha)", "Turbidity", "Chlorophyll", "Sediment proxy", "Flags"], rows, [1.0 * cm, 1.8 * cm, 2.6 * cm, 2.6 * cm, 2.6 * cm, 2.6 * cm, 4.8 * cm], styles)
+        _add_table(story, "River confidence and comparison availability", ["Segment", "Confidence now / then", "Equivalent water pixels now", "Notes"], [
+            [row.get("id"), f"{row.get('confidence_now', 'n/a')} / {row.get('confidence_then', 'n/a')}",
+             _display(row.get("water_pixels_now"), 2), f"{row.get('comparison_note', '')} {row.get('confidence_note', '')}"]
+            for row in result.get("segments", [])
+        ], [1.4 * cm, 3.4 * cm, 3.2 * cm, 10 * cm], styles)
+    new_water = [row for row in result.get("segments", []) if row.get("new_water_area_ha", 0) > 0]
+    if new_water:
+        _add_table(story, "New water: current differences from stable water", ["Segment", "New water (ha)", "NDTI difference", "NDCI difference", "Red difference", "Reference"], [
+            [row.get("id"), _display(row.get("new_water_area_ha"), 6),
+             *["n/a" if row.get(f"new_water_{key}_vs_stable") is None else format(row[f"new_water_{key}_vs_stable"], "+.6g") for key in ("turbidity", "chlorophyll", "sediment")],
+             "; ".join(f"{key}: {row.get(f'new_water_{key}_reference', 'unavailable')}" for key in ("turbidity", "chlorophyll", "sediment"))]
+            for row in new_water
+        ], [1.4 * cm, 2.4 * cm, 2.6 * cm, 2.6 * cm, 2.6 * cm, 6.4 * cm], styles)
+    series = result.get("series", [])
+    if series:
+        _add_table(story, "Same season, year by year (river-wide)", ["Period", "Dates", "Scenes", "Water (ha)", "Turbidity", "Chlorophyll", "Sediment"], [
+            [row.get("period"), f"{row.get('start')} to {row.get('end')}", row.get("scenes"), _display(row.get("water_ha"), 2),
+             _display(row.get("turbidity")), _display(row.get("chlorophyll")), _display(row.get("sediment"), 4)] for row in series
+        ], [2.4 * cm, 4.4 * cm, 1.6 * cm, 2.2 * cm, 2.4 * cm, 2.6 * cm, 2.4 * cm], styles)
+    anchors = result.get("anchor_readings", [])
+    if anchors:
+        _add_table(story, "Anchor point readings (water within 100 m)", ["Anchor", "Location", "Water now / then", "Turbidity now / then", "Chlorophyll now", "Sediment now"], [
+            [row.get("id"), f"{_display(row.get('lat'), 5)}, {_display(row.get('lon'), 5)}", f"{'yes' if row.get('water_now') else 'no'} / {'yes' if row.get('water_then') else 'no'}",
+             f"{_display(row.get('turbidity_now'))} / {_display(row.get('turbidity_then'))}", _display(row.get("chlorophyll_now")), _display(row.get("sediment_now"), 4)] for row in anchors
+        ], [1.5 * cm, 4.0 * cm, 3.0 * cm, 3.5 * cm, 3.0 * cm, 3.0 * cm], styles)
+    story.append(_paragraph("River water is mapped separately for each period at 10 m, so a shifted channel is followed inside the search area. Turbidity (NDTI), chlorophyll (NDCI) and the sediment proxy (red reflectance) are relative satellite indicators; field sampling is needed for concentrations or regulatory conclusions.", styles["body"]))
+
+
 def _add_legality(story: list, result: dict, styles: dict[str, ParagraphStyle]) -> None:
     legality = result.get("legality", {})
     story.append(Paragraph("Screening layers and follow-up", styles["heading"]))
@@ -232,6 +291,7 @@ def _report_payload(result: dict) -> dict:
         "analysis_type": result.get("analysis_type"), "inputs": result.get("inputs"), "stats": result.get("stats"),
         "fast_detection": result.get("fast_detection"), "fast": result.get("fast"),
         "gases": gases, "water_body": result.get("water_body"), "indicators": water,
+        "river_segments": [{key: row.get(key) for key in ("id", "start_km", "end_km", "flags", "turbidity_change", "chlorophyll_change", "sediment_change", "gained_ha", "lost_ha", "confidence_now", "confidence_then", "confidence_note", "comparison_note", "new_water_turbidity_vs_stable", "new_water_chlorophyll_vs_stable", "new_water_sediment_vs_stable")} for row in result.get("segments", [])[:40]] if result.get("river") else None,
         "legality": {key: result.get("legality", {}).get(key) for key in ("status", "verdict", "reasons", "checks", "lease")},
         "meta": {key: result.get("meta", {}).get(key) for key in ("generated_utc", "datasets", "thresholds", "notes")},
     }
