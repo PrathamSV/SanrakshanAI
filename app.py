@@ -23,6 +23,7 @@ from algorithms.water_quality import run_water_quality
 from geocode import geocode, parse_latlon
 from map_ui import extract_click, fit_bounds_once, is_new_click, render_map, zoom_for_radius
 from report import build_report_pdf
+from persistent_auth import clear_token, create_cookie_manager, load_token, save_token
 from crowdsourced_client import (
     ViolationsApiError,
     create_violation,
@@ -31,6 +32,7 @@ from crowdsourced_client import (
     fetch_evidence,
     list_violations,
     login,
+    logout,
     public_evidence_url,
     register,
     update_violation,
@@ -413,8 +415,13 @@ def render_interactive_map(request: AnalysisRequest, result: dict | None, violat
         st.caption("Result layers use expiring Earth Engine tile URLs. If layers stop loading, they may have expired; click Analyze again.")
 
 
-def render_auth_panel() -> str | None:
+def render_auth_panel(cookies) -> str | None:
+    cookie_logout_pending = st.session_state.pop("violations_cookie_logout_pending", False)
     token = st.session_state.get("violations_token")
+    if not token and not cookie_logout_pending:
+        token = load_token(cookies)
+    if token:
+        st.session_state["violations_token"] = token
     with st.sidebar.expander("Community Reports", expanded=not bool(token)):
         if token:
             try:
@@ -423,14 +430,22 @@ def render_auth_panel() -> str | None:
             except ViolationsApiError:
                 st.session_state.pop("violations_token", None)
                 st.session_state.pop("violations_user", None)
-                st.warning("Your community reports session expired. Please log in again.")
-                return None
-            st.success(f"Signed in as {user.get('name', 'user')}")
-            if st.button("Log out", key="violations_logout"):
-                st.session_state.pop("violations_token", None)
-                st.session_state.pop("violations_user", None)
-                st.rerun()
-            return token
+                clear_token(cookies)
+                token = None
+            if token:
+                st.success(f"Signed in as {user.get('name', 'user')}")
+                if st.button("Log out", key="violations_logout"):
+                    try:
+                        logout(token)
+                    except ViolationsApiError as exc:
+                        st.error(f"Could not invalidate the server session: {exc}")
+                        return token
+                    st.session_state.pop("violations_token", None)
+                    st.session_state.pop("violations_user", None)
+                    st.session_state["violations_cookie_logout_pending"] = True
+                    clear_token(cookies)
+                    st.rerun()
+                return token
         mode = st.radio("Account action", ["Log in", "Register"], horizontal=True, key="violations_auth_mode")
         with st.form("violations_auth"):
             name = st.text_input("Name") if mode == "Register" else ""
@@ -442,6 +457,7 @@ def render_auth_panel() -> str | None:
                 response = register(name, email, password) if mode == "Register" else login(email, password)
                 st.session_state["violations_token"] = response["token"]
                 st.session_state["violations_user"] = response["user"]
+                save_token(cookies, response["token"])
                 st.rerun()
             except (ViolationsApiError, KeyError) as exc:
                 st.error(str(exc))
@@ -733,7 +749,11 @@ def render_report_actions(result: dict, sidebar: bool = False) -> None:
 def main() -> None:
     apply_pending_location()
     st.title(APP_TITLE); st.session_state.setdefault("analysis_result", None)
-    token = render_auth_panel()
+    cookies = create_cookie_manager()
+    if cookies is not None and not cookies.ready():
+        st.info("Preparing secure login storage...")
+        st.stop()
+    token = render_auth_panel(cookies)
     try:
         violations = list_violations(token=token)
         for violation in violations:

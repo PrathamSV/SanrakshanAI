@@ -73,6 +73,10 @@ def current_user(token: str) -> dict[str, Any]:
     return _request("GET", "/auth/me", token=token)
 
 
+def logout(token: str) -> None:
+    _request("POST", "/auth/logout", token=token)
+
+
 def list_violations(category: str | None = None, token: str | None = None, mine: bool = False) -> list[dict[str, Any]]:
     params = {}
     if category and category != "all":

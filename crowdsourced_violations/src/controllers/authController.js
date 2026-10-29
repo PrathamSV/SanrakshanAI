@@ -1,9 +1,13 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { createSession, deleteSession } = require('../utils/authSessions');
 
-function createToken(userId) {
-  return jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '7d' });
+async function createToken(userId) {
+  const token = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '7d' });
+  const payload = jwt.decode(token);
+  await createSession(userId, token, new Date(payload.exp * 1000));
+  return token;
 }
 
 async function register(req, res) {
@@ -27,7 +31,7 @@ async function register(req, res) {
 
   return res.status(201).json({
     user,
-    token: createToken(user.id)
+    token: await createToken(user.id)
   });
 }
 
@@ -41,7 +45,7 @@ async function login(req, res) {
 
   return res.json({
     user,
-    token: createToken(user.id)
+    token: await createToken(user.id)
   });
 }
 
@@ -49,4 +53,9 @@ function currentUser(req, res) {
   return res.json({ user: req.user });
 }
 
-module.exports = { register, login, currentUser };
+async function logout(req, res) {
+  await deleteSession(req.authToken);
+  return res.json({ message: 'Logged out successfully' });
+}
+
+module.exports = { register, login, currentUser, logout };

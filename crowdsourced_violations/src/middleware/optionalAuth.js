@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { findSession } = require('../utils/authSessions');
 
 async function optionalAuth(req, _res, next) {
   const authorization = req.headers.authorization;
@@ -13,6 +14,10 @@ async function optionalAuth(req, _res, next) {
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
+    const session = await findSession(token);
+    if (!session || session.userId.toString() !== payload.userId) {
+      return next();
+    }
     const user = await User.findById(payload.userId);
     if (user) {
       req.user = user;
