@@ -46,10 +46,12 @@ def run_fire_detection(latitude: float, longitude: float, radius: int, window_da
     pre_col = ee.ImageCollection(S2).filterBounds(search).filterDate(pre_start, start).map(_mask_s2)
     post_col = ee.ImageCollection(S2).filterBounds(search).filterDate(start, end).map(_mask_s2)
     pre_n, post_n = pre_col.size().getInfo(), post_col.size().getInfo()
+    pre_source = None
     burned = None
     burn_status = "insufficient clear imagery"
     if pre_n and post_n:
         pre, post = pre_col.median(), post_col.median()
+        pre_source = pre
         dnbr = pre.normalizedDifference(["B8", "B12"]).subtract(post.normalizedDifference(["B8", "B12"]))
         vegetated = pre.normalizedDifference(["B8", "B4"]).gt(0.3)
         not_water = ee.ImageCollection("ESA/WorldCover/v100").first().select("Map").neq(80)
@@ -87,6 +89,16 @@ def run_fire_detection(latitude: float, longitude: float, radius: int, window_da
         detection = detection.blend(burned.selfMask().visualize(palette=["orange"], opacity=.65))
     # The wider thumbnail makes nearby (5 km) hotspots visible.
     original_url, detection_url = thumb_url(original, search), thumb_url(detection, search)
+    temporal_comparison = None
+    if pre_source is not None:
+        before_url = thumb_url(pre_source.visualize(bands=["B4", "B3", "B2"], min=0, max=3000, gamma=1.2), search)
+        temporal_comparison = {
+            "before_png": fetch_png(before_url),
+            "after_png": fetch_png(original_url),
+            "before_label": "Pre-event composite (60 days before)",
+            "after_label": "Current fire-window composite",
+            "note": "Swipe between cloud-screened Sentinel-2 composites. Hotspots and possible burned areas are shown separately in the detection overlay.",
+        }
     options = legality_options or {}
     kwargs = {k: options[k] for k in ("water_buffer_m", "scale") if k in options}
     legality = run_legality_check(aoi, detected, "fire", **kwargs) if options.get("enabled", True) else {"status": "skipped", "error": None, "checks": [], "protected_areas": [], "reasons": [], "verdict": None, "lease": {"provided": False, "outside_ha": None, "warning": None}, "water_buffer_m": options.get("water_buffer_m", 100), "datasets": []}
@@ -96,6 +108,7 @@ def run_fire_detection(latitude: float, longitude: float, radius: int, window_da
     return {"analysis_type": "Forest Fire Detection", "inputs": {"latitude": latitude, "longitude": longitude, "radius_meters": radius, "window_days": window_days, "latest_available_firms_date": latest_text},
             "stats": {"hotspot_count_aoi": count_aoi, "hotspot_count_nearby": count_nearby, "burned_area_ha": burned_area, "max_brightness_k": float(max_brightness) if max_brightness is not None else None, "burn_status": burn_status, "latest_detection_date": latest_text},
             "images": {"original_url": original_url, "detection_url": detection_url, "original_png": fetch_png(original_url), "detection_png": fetch_png(detection_url)},
+            "temporal_comparison": temporal_comparison,
             "hotspots": hotspots,
             "overlays": [layer for layer in overlays if layer],
             "meta": {**new_report_meta(), "datasets": [{"name": "NASA LANCE FIRMS", "id": FIRMS, "version_or_period": f"{start.format('YYYY-MM-dd').getInfo()} to {end.advance(-1, 'day').format('YYYY-MM-dd').getInfo()}", "role": "1 km MODIS active-fire hotspots"}, {"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": "pre 60 days and selected post window", "role": "optional dNBR burned estimate"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v100", "version_or_period": "v100", "role": "water exclusion"}]},

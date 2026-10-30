@@ -220,3 +220,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 .DS_Store
+.env
+crowdsourced_violations/uploads/*
+!crowdsourced_violations/uploads/.gitkeep

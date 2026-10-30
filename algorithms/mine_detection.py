@@ -43,7 +43,9 @@ def _composite(aoi: ee.Geometry, start: str, end: str) -> ee.Image:
     )
     if col.size().getInfo() == 0:
         raise ValueError(f"No Sentinel-2 imagery found for {start} to {end} in this area.")
-    return col.map(_mask).map(_add_bands).median().clip(aoi)
+    # Preserve pixels to the AOI bounding box for the temporal swipe image;
+    # detection masks and map layers are clipped explicitly below.
+    return col.map(_mask).map(_add_bands).median()
 
 
 def _detect(aoi: ee.Geometry) -> dict:
@@ -79,7 +81,7 @@ def _detect(aoi: ee.Geometry) -> dict:
     min_ha = min(MIN_AREA_HA, aoi_ha * 0.02)
     min_pix = min_ha * 10000 / (SCALE * SCALE)
     conn = closed.selfMask().connectedPixelCount(1024, True)
-    mine = closed.updateMask(conn.gte(min_pix)).unmask(0)
+    mine = closed.updateMask(conn.gte(min_pix)).unmask(0).clip(aoi)
 
     area = (
         mine.multiply(ee.Image.pixelArea())
@@ -92,14 +94,17 @@ def _detect(aoi: ee.Geometry) -> dict:
     mine_area_ha = float(ee.Number(area).getInfo() or 0) / 10000
 
     edge = mine.focalMax(1).And(mine.focalMin(1).Not())
-    original = recent.visualize(bands=["B4", "B3", "B2"], min=200, max=2800, gamma=1.1)
+    visual = {"bands": ["B4", "B3", "B2"], "min": 200, "max": 2800, "gamma": 1.1}
+    baseline_rgb = baseline.visualize(**visual)
+    recent_rgb = recent.visualize(**visual)
+    original = recent_rgb.clip(aoi)
     detection = (
         original
         .blend(mine.selfMask().visualize(palette=["00BFFF"], opacity=0.5))
         .blend(edge.selfMask().visualize(palette=["00FF44"]))
     )
 
-    return {"mine": mine.rename("detected").unmask(0), "edge": edge, "original": original, "detection": detection,
+    return {"mine": mine.rename("detected").unmask(0), "edge": edge, "baseline_rgb": baseline_rgb, "recent_rgb": recent_rgb, "original": original, "detection": detection,
             "stats": {"mine_area_ha": mine_area_ha}}
 
 
@@ -107,6 +112,7 @@ def run_mine_detection(latitude: float, longitude: float, radius: int, legality_
     aoi = make_aoi(latitude, longitude, radius)
     detected = _detect(aoi)
     original_url, detection_url = thumb_url(detected["original"], aoi), thumb_url(detected["detection"], aoi)
+    before_url, after_url = thumb_url(detected["baseline_rgb"], aoi), thumb_url(detected["recent_rgb"], aoi)
     options = legality_options or {}
     kwargs = {k: options[k] for k in ("water_buffer_m", "lease_geojson", "scale") if k in options}
     legality = run_legality_check(aoi, detected["mine"], "mining", **kwargs) if options.get("enabled", True) else {"status": "skipped", "error": None, "checks": [], "protected_areas": [], "reasons": [], "verdict": None, "lease": {"provided": False, "outside_ha": None, "warning": None}, "water_buffer_m": options.get("water_buffer_m", 100), "datasets": []}
@@ -117,6 +123,13 @@ def run_mine_detection(latitude: float, longitude: float, radius: int, legality_
         "images": {
             "original_url": original_url, "detection_url": detection_url,
             "original_png": fetch_png(original_url), "detection_png": fetch_png(detection_url),
+        },
+        "temporal_comparison": {
+            "before_png": fetch_png(before_url),
+            "after_png": fetch_png(after_url),
+            "before_label": "Baseline composite (2018-2019)",
+            "after_label": "Recent composite (2023-2024)",
+            "note": "Swipe between cloud-screened Sentinel-2 median composites. Spectral differences are screening evidence and require visual or field verification.",
         },
         "meta": {**new_report_meta(), "datasets": [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {RECENT}, baseline {BASELINE}", "role": "spectral detection"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v100", "version_or_period": "v100", "role": "land-cover exclusions"}]},
         "legality": legality,

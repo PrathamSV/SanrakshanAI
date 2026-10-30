@@ -72,14 +72,17 @@ def build_legend_html(overlays: list[dict]) -> str:
             maximum = escape(str(legend.get("max", "")))
             unit = escape(str(legend.get("unit", "")))
             entries = f"<div class='sanrakshan-gradient' style='background:linear-gradient(to right,{colours})'></div><small>{minimum} — {maximum} {unit}</small>"
-        sections.append(f"<b>{title}</b>{entries}")
+        description = legend.get("description")
+        note = f"<small class='sanrakshan-legend-note'>{escape(str(description))}</small>" if description else ""
+        sections.append(f"<b>{title}</b>{entries}{note}")
     if not sections:
         return ""
     return (
         "<div style='position:fixed;bottom:25px;left:25px;z-index:9999;background:white;"
         "padding:8px;border:1px solid #777;font-size:12px;max-width:230px'>"
         "<style>.sanrakshan-gradient{height:10px;width:150px}.leaflet-control i{width:12px;"
-        "height:12px;display:inline-block;margin-right:4px}</style>"
+        "height:12px;display:inline-block;margin-right:4px}.sanrakshan-legend-note{display:block;"
+        "margin-top:4px;color:#444}</style>"
         + "<hr>".join(sections)
         + "</div>"
     )
@@ -135,7 +138,26 @@ def build_map(state: dict) -> folium.Map:
     overlays = state.get("overlays", [])
     _add_tile_layers(map_object, overlays, latitude)
 
-    folium.Circle([latitude, longitude], radius=state.get("radius", 1000), color="#00aaff", fill=False, tooltip="Selected radius").add_to(map_object)
+    river_mode = state.get("draw_mode") == "river"
+    if not river_mode:
+        folium.Circle([latitude, longitude], radius=state.get("radius", 1000), color="#00aaff", fill=False, tooltip="Selected radius").add_to(map_object)
+    window = state.get("river_window")
+    if river_mode and isinstance(window, dict):
+        try:
+            folium.Rectangle([[float(window["south"]), float(window["west"])], [float(window["north"]), float(window["east"])]],
+                             color="#2563eb", weight=2, dash_array="6,4", fill=False, tooltip="River search window").add_to(map_object)
+        except (KeyError, TypeError, ValueError):
+            pass
+    anchors = state.get("river_anchors") or []
+    if river_mode and anchors:
+        try:
+            points = [[float(lat), float(lon)] for lat, lon in anchors]
+            if len(points) >= 2:
+                folium.PolyLine(points, color="#0ea5e9", weight=2, dash_array="4,4", tooltip="River anchor line").add_to(map_object)
+            for index, point in enumerate(points, 1):
+                folium.CircleMarker(point, radius=6, color="#0369a1", fill=True, fill_opacity=0.9, tooltip=f"River anchor {index}").add_to(map_object)
+        except (TypeError, ValueError):
+            pass
     folium.Marker([latitude, longitude], tooltip=f"Selected: {latitude:.5f}, {longitude:.5f}", icon=folium.Icon(color="blue")).add_to(map_object)
     analysed = state.get("analysed_pin")
     if analysed and tuple(round(float(value), 6) for value in analysed) != (round(latitude, 6), round(longitude, 6)):
@@ -143,7 +165,17 @@ def build_map(state: dict) -> folium.Map:
 
     footprint = state.get("air_footprint")
     if footprint:
-        folium.Circle([latitude, longitude], radius=footprint, color="#ffd000", fill=False, tooltip="Air analysis footprint").add_to(map_object)
+        if isinstance(footprint, dict):
+            footprint_radius = footprint.get("radius_m")
+            gas = footprint.get("gas")
+            footprint_tooltip = f"{gas} satellite-column footprint" if gas else "Air analysis footprint"
+        else:
+            footprint_radius = footprint
+            footprint_tooltip = "Air analysis footprint"
+        try:
+            folium.Circle([latitude, longitude], radius=float(footprint_radius), color="#ffd000", weight=2, fill=False, tooltip=footprint_tooltip).add_to(map_object)
+        except (TypeError, ValueError):
+            pass
         folium.Circle([latitude, longitude], radius=30_000, color="#ff8c00", fill=False, dash_array="5,5", tooltip="Air background ring: 30 km inner edge").add_to(map_object)
         folium.Circle([latitude, longitude], radius=60_000, color="#ff8c00", fill=False, dash_array="5,5", tooltip="Air background ring: 30–60 km").add_to(map_object)
     for hotspot in state.get("hotspots", []):
@@ -154,13 +186,42 @@ def build_map(state: dict) -> folium.Map:
             folium.CircleMarker([hotspot["lat"], hotspot["lon"]], radius=5, color="red", fill=True, tooltip=tip).add_to(map_object)
         except (KeyError, TypeError, ValueError):
             continue
+    for report in state.get("violations", []):
+        try:
+            coordinates = report["location"]["coordinates"]
+            longitude, latitude = float(coordinates[0]), float(coordinates[1])
+            title = escape(str(report.get("title", "Community report")))
+            category = escape(str(report.get("category", "other")).replace("_", " ").title())
+            description = escape(str(report.get("description", ""))[:240])
+            reporter = escape(str((report.get("reportedBy") or {}).get("name", "Community member")))
+            evidence_url = report.get("evidence_url")
+            image = ""
+            if isinstance(evidence_url, str) and evidence_url:
+                image = f"<br><img src='{escape(evidence_url, quote=True)}' alt='Uploaded evidence' style='max-width:280px;max-height:180px'>"
+            popup = f"<b>{title}</b><br>{category}<br>{description}{image}<br><small>Reported by {reporter}<br>Community report — requires verification</small>"
+            folium.Marker(
+                [latitude, longitude],
+                popup=folium.Popup(popup, max_width=320),
+                tooltip=f"Community report: {title}",
+                icon=folium.Icon(color="orange", icon="warning-sign"),
+            ).add_to(map_object)
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
 
     if state.get("enable_draw", True):
-        Draw(export=False, draw_options={"polygon": True, "rectangle": True, "polyline": False, "circle": False, "marker": False, "circlemarker": False}, edit_options={"edit": True, "remove": True}).add_to(map_object)
+        if river_mode:
+            # River mode: a rectangle is the search window; markers and line
+            # vertices become anchor points along the river.
+            options = {"polygon": False, "rectangle": True, "polyline": True, "circle": False, "marker": True, "circlemarker": False}
+        else:
+            options = {"polygon": True, "rectangle": True, "polyline": False, "circle": False, "marker": False, "circlemarker": False}
+        Draw(export=False, draw_options=options, edit_options={"edit": True, "remove": True}).add_to(map_object)
     Fullscreen().add_to(map_object)
     MeasureControl(primary_length_unit="kilometers", primary_area_unit="hectares").add_to(map_object)
     MousePosition(position="bottomright", separator=" | ", num_digits=5).add_to(map_object)
-    legend = build_legend_html(overlays)
+    # A static Folium legend cannot follow layer-control clicks, so show the
+    # legend for the initially visible raster instead of five overlapping keys.
+    legend = build_legend_html([layer for layer in overlays if layer.get("shown", True)])
     if legend:
         map_object.get_root().html.add_child(folium.Element(legend))
     folium.LayerControl(collapsed=False).add_to(map_object)
