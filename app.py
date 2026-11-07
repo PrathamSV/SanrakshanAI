@@ -20,6 +20,7 @@ from algorithms.legality import parse_lease_geojson
 from algorithms.mine_detection import run_mine_detection
 from algorithms.reference import panel as reference_panel
 from algorithms.water_quality import run_water_quality
+from algorithms.harm_prediction import run_harm_prediction
 from algorithms.river_core import parse_river_drawings, window_area_km2
 from algorithms.river_quality import RIVER_SCALE_M, run_river_quality
 from geocode import geocode, parse_latlon
@@ -330,7 +331,7 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     st.session_state.setdefault("lat_input", DEFAULT_LATITUDE)
     st.session_state.setdefault("lon_input", DEFAULT_LONGITUDE)
     latitude = st.sidebar.number_input("Latitude", format="%.6f", key="lat_input"); longitude = st.sidebar.number_input("Longitude", format="%.6f", key="lon_input")
-    analysis_type = st.sidebar.radio("Analysis Type", ["Deforestation Detection", "Mine Detection", "Forest Fire Detection", "Air Quality Monitoring", "Water Quality Monitoring"], key="analysis_type", help=HELP["analysis_type"])
+    analysis_type = st.sidebar.radio("Analysis Type", ["Deforestation Detection", "Mine Detection", "Forest Fire Detection", "Air Quality Monitoring", "Water Quality Monitoring", "Harm Forecasting & Pre-Emptive Risk"], key="analysis_type", help=HELP["analysis_type"])
     water_mode = "Water body"
     if analysis_type == "Water Quality Monitoring":
         water_mode = st.sidebar.radio("Water target", ["Water body", "River"], key="water_mode", horizontal=True, help=HELP["river"])
@@ -668,6 +669,7 @@ def run_selected_analysis(request: AnalysisRequest, lease_geojson: dict | None) 
     if request.analysis_type == "Mine Detection": return run_mine_detection(request.latitude, request.longitude, request.radius, options)
     if request.analysis_type == "Forest Fire Detection": return run_fire_detection(request.latitude, request.longitude, request.radius, request.fire_window_days, options)
     if request.analysis_type == "Air Quality Monitoring": return run_air_quality(request.latitude, request.longitude, request.radius, request.gases, request.years_back)
+    if request.analysis_type == "Harm Forecasting & Pre-Emptive Risk": return run_harm_prediction(request.latitude, request.longitude, request.radius)
     if request.analysis_type == "Water Quality Monitoring": return run_water_quality(request.latitude, request.longitude, request.radius, request.years_back)
     return run_deforestation(request.latitude, request.longitude, request.radius, options)
 
@@ -982,6 +984,29 @@ def main() -> None:
             render_swipe_comparison(comparison)
         render_evidence_timeline(result)
         return
+    if result["analysis_type"] == "Harm Forecasting & Pre-Emptive Risk":
+        forecast = result.get("forecast", {})
+        if forecast:
+            st.subheader("30-Day Forward Ecological Trajectory & Risk Forecaster")
+            st.caption("Temporal GRU model forecasting forward-looking phenological drift and unpermitted ground displacement.")
+            import pandas as pd
+            chart_df = pd.DataFrame({
+                "Canopy Index (NDVI)": forecast.get("ndvi_trajectory", [])
+            }, index=forecast.get("month_labels", []))
+            st.line_chart(chart_df, height=220)
+            
+            f_cols = st.columns(3)
+            f_cols[0].metric("Forecasted Risk Index", f"{forecast.get('risk_score', 0):.1f}%")
+            f_cols[1].metric("Projected Disturbance Area", f"{forecast.get('high_risk_area_ha', 0):.2f} ha")
+            f_cols[2].metric("Primary Physical Driver", str(forecast.get('driver', 'Stable')).split('(')[0])
+        
+        # Render prediction specific indicators (no water body buffer)
+        for heading, png in (("Current Baseline Composite", "original_png"), ("30-Day Forward Risk Prediction Heatmap", "detection_png")):
+            st.subheader(heading)
+            st.image(result["images"].get(png), width="stretch")
+        render_evidence_timeline(result)
+        return
+
     if result["analysis_type"] in {"Air Quality Monitoring", "Water Quality Monitoring"}:
         render_monitoring(result)
         render_evidence_timeline(result)
