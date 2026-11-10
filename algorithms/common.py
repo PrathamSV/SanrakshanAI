@@ -16,6 +16,26 @@ import requests
 THUMB_PIXELS = 900
 LOG = logging.getLogger(__name__)
 
+# Shared Sentinel-2 pixel-level cloud/shadow screening settings.
+CLOUD_SCORE_PLUS = "GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED"
+CLOUD_SCORE_BAND = "cs_cdf"
+CLOUD_SCORE_THRESHOLD = 0.60
+
+
+def mask_sentinel2_clouds(collection: ee.ImageCollection) -> ee.ImageCollection:
+    """Link Cloud Score+ QA and mask pixels below the shared clear threshold.
+
+    ``linkCollection`` matches Sentinel-2 and Cloud Score+ by their shared
+    system:index. Masking the QA band itself also drops scenes without a QA
+    match instead of treating missing QA as clear.
+    """
+    cloud_score = ee.ImageCollection(CLOUD_SCORE_PLUS)
+    return collection.linkCollection(cloud_score, [CLOUD_SCORE_BAND]).map(
+        lambda image: image.updateMask(
+            image.select(CLOUD_SCORE_BAND).gte(CLOUD_SCORE_THRESHOLD)
+        )
+    )
+
 
 def iso_date(value: date | datetime | str) -> str:
     return value.isoformat()[:10] if not isinstance(value, str) else value[:10]

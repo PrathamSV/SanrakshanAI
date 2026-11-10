@@ -30,7 +30,8 @@ import time
 
 import ee
 
-from .common import fetch_png, make_aoi, make_overlay, new_report_meta, shift_years
+from .common import (CLOUD_SCORE_PLUS, CLOUD_SCORE_THRESHOLD, fetch_png, make_aoi,
+                     make_overlay, mask_sentinel2_clouds, new_report_meta, shift_years)
 
 LOG = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ HOTSPOT_MIN = 0.03        # below this the hotspot layer is transparent
 # coarse grid, without its 20 m morphology or lease/legal checks.
 MINE_COLOUR = "#38bdf8"
 MINE_MIN_PATCH_PX = 8     # ~3 ha at 60 m; drops isolated bare-soil specks
-WORLDCOVER = "ESA/WorldCover/v100"
+WORLDCOVER = "ESA/WorldCover/v200"
 
 # Low -> high: yellow, amber, orange, red.
 HOTSPOT_PALETTE = ["#fde68a", "#fbbf24", "#f97316", "#dc2626"]
@@ -192,7 +193,7 @@ def _s2_windows(today: date | None = None) -> tuple[tuple[date, date], tuple[dat
 
 
 def _s2_composite(aoi: ee.Geometry, window: tuple[date, date], bands: list[str]) -> tuple[ee.Image, ee.Number]:
-    """Median of only the requested bands, SCL-masked; nothing else is read."""
+    """Median of requested bands after Cloud Score+ and SCL masking."""
     collection = (
         ee.ImageCollection(S2)
         .filterBounds(aoi)
@@ -206,7 +207,8 @@ def _s2_composite(aoi: ee.Geometry, window: tuple[date, date], bands: list[str])
         clear = scl.eq(2).Or(scl.eq(4)).Or(scl.eq(5)).Or(scl.eq(6)).Or(scl.eq(7))
         return image.select(bands).updateMask(clear)
 
-    return collection.map(clean).median(), collection.size()
+    collection = mask_sentinel2_clouds(collection).map(clean)
+    return collection.select(bands).median(), collection.size()
 
 
 S2_EMPTY = "Not enough clear Sentinel-2 scenes for this area (recent: {recent}, comparison: {comparison}). Try the full analysis."
@@ -296,8 +298,8 @@ def _land_fast(analysis_type: str, latitude: float, longitude: float, radius: in
          "scenes": {"recent": info["recent"], "comparison": info["comparison"]},
          "limitations": f"At {FAST_SCALE_M} m, crop cycles, seasonal change, bare soil, and cloud artifacts can create hotspots. They are not mapped land-change boundaries."},
         overlay,
-        [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {_window_text(recent_window)}; comparison {_window_text(baseline_window)}", "role": "coarse NDVI/NDBI change"}]
-        + ([{"name": "ESA WorldCover", "id": WORLDCOVER, "version_or_period": "v100", "role": "land-cover exclusions for rough mine position"}] if is_mine else []),
+        [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {_window_text(recent_window)}; comparison {_window_text(baseline_window)}", "role": "coarse NDVI/NDBI change"}, {"name": "Cloud Score+", "id": CLOUD_SCORE_PLUS, "version_or_period": f"cs_cdf >= {CLOUD_SCORE_THRESHOLD}", "role": "cloud and shadow masking"}]
+        + ([{"name": "ESA WorldCover", "id": WORLDCOVER, "version_or_period": "v200 (2021)", "role": "land-cover exclusions for rough mine position"}] if is_mine else []),
         started, scale_m=FAST_SCALE_M, comparison=comparison,
     )
 
@@ -350,7 +352,7 @@ def _water_fast(latitude: float, longitude: float, radius: int) -> dict:
          "scenes": {"recent": info["recent"], "comparison": info["comparison"]},
          "limitations": "Cloud, glint, water level, sediment, and season can create optical change. A hotspot is not confirmation of pollution, a bloom, or a discharge."},
         overlay,
-        [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {_window_text(recent_window)}; comparison {_window_text(baseline_window)}", "role": "coarse optical-water change"}],
+        [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {_window_text(recent_window)}; comparison {_window_text(baseline_window)}", "role": "coarse optical-water change"}, {"name": "Cloud Score+", "id": CLOUD_SCORE_PLUS, "version_or_period": f"cs_cdf >= {CLOUD_SCORE_THRESHOLD}", "role": "cloud and shadow masking"}],
         started, scale_m=FAST_SCALE_M, comparison=comparison,
     )
 

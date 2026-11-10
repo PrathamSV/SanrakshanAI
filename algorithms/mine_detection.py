@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import ee
 
-from .common import fetch_png, make_aoi, new_report_meta, thumb_url, make_overlay
+from .common import (CLOUD_SCORE_PLUS, CLOUD_SCORE_THRESHOLD, fetch_png, make_aoi,
+                     mask_sentinel2_clouds, new_report_meta, thumb_url, make_overlay)
 from .legality import run_legality_check
 
 S2 = "COPERNICUS/S2_SR_HARMONIZED"
@@ -45,14 +46,14 @@ def _composite(aoi: ee.Geometry, start: str, end: str) -> ee.Image:
         raise ValueError(f"No Sentinel-2 imagery found for {start} to {end} in this area.")
     # Preserve pixels to the AOI bounding box for the temporal swipe image;
     # detection masks and map layers are clipped explicitly below.
-    return col.map(_mask).map(_add_bands).median()
+    return mask_sentinel2_clouds(col).map(_mask).map(_add_bands).median()
 
 
 def _detect(aoi: ee.Geometry) -> dict:
     recent = _composite(aoi, *RECENT)
     baseline = _composite(aoi, *BASELINE)
 
-    esa = ee.ImageCollection("ESA/WorldCover/v100").first().select("Map").clip(aoi)
+    esa = ee.ImageCollection("ESA/WorldCover/v200").first().select("Map").clip(aoi)
     static_ok = esa.neq(40).And(esa.neq(50)).And(esa.neq(10)).And(esa.neq(80)).And(esa.neq(30))
 
     strict = (
@@ -115,18 +116,7 @@ def run_mine_detection(latitude: float, longitude: float, radius: int, legality_
     before_url, after_url = thumb_url(detected["baseline_rgb"], aoi), thumb_url(detected["recent_rgb"], aoi)
     options = legality_options or {}
     kwargs = {k: options[k] for k in ("water_buffer_m", "lease_geojson", "scale") if k in options}
-    forecast = None
-    if options.get("forest_forecast_years"):
-        from .forest_forecast import failed, run_forest_forecast
-        years = int(options["forest_forecast_years"])
-        try:
-            forecast = run_forest_forecast(latitude, longitude, aoi, detected["mine"], years)
-        except Exception as exc:  # the prediction is optional; never fail the mine analysis because of it
-            forecast = failed(years, exc)
     legality = run_legality_check(aoi, detected["mine"], "mining", **kwargs) if options.get("enabled", True) else {"status": "skipped", "error": None, "checks": [], "protected_areas": [], "reasons": [], "verdict": None, "lease": {"provided": False, "outside_ha": None, "warning": None}, "water_buffer_m": options.get("water_buffer_m", 100), "datasets": []}
-    datasets = [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {RECENT}, baseline {BASELINE}", "role": "spectral detection"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v100", "version_or_period": "v100", "role": "land-cover exclusions"}]
-    if forecast and forecast.get("status") == "ok":
-        datasets += forecast["datasets"]
     return {
         "analysis_type": "Mine Detection",
         "inputs": {"latitude": latitude, "longitude": longitude, "radius_meters": radius},
@@ -142,8 +132,7 @@ def run_mine_detection(latitude: float, longitude: float, radius: int, legality_
             "after_label": "Recent composite (2023-2024)",
             "note": "Swipe between cloud-screened Sentinel-2 median composites. Spectral differences are screening evidence and require visual or field verification.",
         },
-        "meta": {**new_report_meta(), "datasets": datasets},
-        "forest_forecast": forecast,
+        "meta": {**new_report_meta(), "datasets": [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {RECENT}, baseline {BASELINE}", "role": "spectral detection"}, {"name": "Cloud Score+", "id": CLOUD_SCORE_PLUS, "version_or_period": f"cs_cdf >= {CLOUD_SCORE_THRESHOLD}", "role": "cloud and shadow masking"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v200", "version_or_period": "v200 (2021)", "role": "land-cover exclusions"}]},
         "legality": legality,
         "overlays": [item for item in [make_overlay(detected["original"], {}, "recent_rgb", "Recent composite (true colour)", native_resolution_m=20), make_overlay(detected["mine"].selfMask(), {"palette":["#00BFFF"]}, "mine_fill", "Detected mine area", opacity=.5, native_resolution_m=20, legend={"title":"Mining detection","items":[{"label":"Mine fill","color":"#00BFFF"},{"label":"Mine outline","color":"#00FF44"}]}), make_overlay(detected["edge"].selfMask(), {"palette":["#00FF44"]}, "mine_outline", "Mine outline", native_resolution_m=20)] if item],
         "result_title": "Detected Mine Areas (blue fill, green outline)",

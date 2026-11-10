@@ -4,22 +4,17 @@ from __future__ import annotations
 
 import ee
 
-from .common import fetch_png, make_aoi, new_report_meta, thumb_url, make_overlay
+from .common import (CLOUD_SCORE_PLUS, CLOUD_SCORE_THRESHOLD, fetch_png, make_aoi,
+                     mask_sentinel2_clouds, new_report_meta, thumb_url, make_overlay)
 from .legality import run_legality_check
 
 S2 = "COPERNICUS/S2_SR_HARMONIZED"
-HANSEN = "UMD/hansen/global_forest_change_2023_v1_11"
+HANSEN = "UMD/hansen/global_forest_change_2025_v1_13"
 SCALE = 20
 CLOUD_MAX = 20
 NDVI_THRESHOLD = -0.15
 BASELINE = ("2018-01-01", "2019-12-31")
 MONITOR = ("2023-01-01", "2024-12-31")
-
-
-def _mask_clouds(img: ee.Image) -> ee.Image:
-    qa = img.select("QA60")
-    ok = qa.bitwiseAnd(1 << 10).eq(0).And(qa.bitwiseAnd(1 << 11).eq(0))
-    return img.updateMask(ok).divide(10000).copyProperties(img, ["system:time_start"])
 
 
 def _add_ndvi(img: ee.Image) -> ee.Image:
@@ -37,7 +32,7 @@ def _composite(aoi: ee.Geometry, start: str, end: str) -> ee.Image:
         raise ValueError(f"No Sentinel-2 imagery found for {start} to {end} in this area.")
     # Keep the composite un-clipped here: the swipe viewer requests the AOI's
     # bounding box, avoiding transparent corners around the circular AOI.
-    return col.map(_mask_clouds).map(_add_ndvi).median()
+    return mask_sentinel2_clouds(col).map(lambda img: img.divide(10000)).map(_add_ndvi).median()
 
 
 def _detect(aoi: ee.Geometry) -> dict:
@@ -110,7 +105,7 @@ def run_deforestation(latitude: float, longitude: float, radius: int, legality_o
             "after_label": "Monitoring composite (2023-2024)",
             "note": "Swipe between cloud-screened Sentinel-2 median composites. Different seasons, residual clouds, and farming cycles can resemble land change.",
         },
-        "meta": {**new_report_meta(), "datasets": [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"baseline {BASELINE}, monitor {MONITOR}", "role": "NDVI composites"}, {"name": "Hansen Global Forest Change", "id": HANSEN, "version_or_period": "2023 v1.11", "role": "loss confirmation"}]},
+        "meta": {**new_report_meta(), "datasets": [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"baseline {BASELINE}, monitor {MONITOR}", "role": "NDVI composites"}, {"name": "Cloud Score+", "id": CLOUD_SCORE_PLUS, "version_or_period": f"cs_cdf >= {CLOUD_SCORE_THRESHOLD}", "role": "cloud and shadow masking"}, {"name": "Hansen Global Forest Change", "id": HANSEN, "version_or_period": "2025 v1.13", "role": "loss confirmation"}]},
         "legality": legality,
         "overlays": [item for item in [make_overlay(detected["original"], {}, "recent_rgb", "Recent composite (true colour)", native_resolution_m=20), make_overlay(detected["ndvi_loss"].selfMask(), {"palette":["#ff8c00"]}, "ndvi_loss", "NDVI loss", native_resolution_m=20, legend={"title":"Deforestation","items":[{"label":"NDVI loss","color":"#ff8c00"},{"label":"Hansen loss","color":"#ff0000"},{"label":"Confirmed loss","color":"#8b0000"}]}), make_overlay(detected["hansen_loss"].selfMask(), {"palette":["#ff0000"]}, "hansen_loss", "Hansen loss", native_resolution_m=20), make_overlay(detected["confirmed"].selfMask(), {"palette":["#8b0000"]}, "confirmed_loss", "Confirmed loss", native_resolution_m=20)] if item],
         "result_title": "Deforestation (orange: NDVI, red: Hansen, dark red: confirmed)",
