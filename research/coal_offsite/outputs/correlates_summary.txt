@@ -1,0 +1,49 @@
+Top 10 variables per outcome, 19 mines, 0-5 km, 2016-2025
+
+== hansen_pp ==  (variable, Spearman rho, permutation p, BH q)
+   pretrend_2012_15_pct_yr    +0.58  p=0.011  q=0.15
+   n_controls                 -0.57  p=0.011  q=0.15
+   pre2016_excess_pp          +0.42  p=0.072  q=0.62
+   new_footprint_per_km2      +0.37  p=0.122  q=0.70
+   new_footprint_ha           +0.34  p=0.161  q=0.70
+   mean_mahalanobis           +0.33  p=0.165  q=0.70
+   growth_share               +0.31  p=0.189  q=0.70
+   built_share                -0.25  p=0.307  q=0.99
+   other_mining_30km_ha       -0.20  p=0.409  q=0.99
+   water_share                -0.20  p=0.411  q=0.99
+
+== hansen_ha ==  (variable, Spearman rho, permutation p, BH q)
+   n_controls                 -0.51  p=0.024  q=0.45
+   pretrend_2012_15_pct_yr    +0.49  p=0.034  q=0.45
+   pre2016_excess_pp          +0.39  p=0.098  q=0.66
+   new_footprint_per_km2      +0.39  p=0.102  q=0.66
+   growth_share               +0.33  p=0.178  q=0.92
+   built_share                -0.30  p=0.236  q=0.99
+   mean_mahalanobis           +0.25  p=0.302  q=0.99
+   other_mining_30km_ha       -0.23  p=0.328  q=0.99
+   water_share                -0.21  p=0.381  q=0.99
+   dist_highway_m             +0.20  p=0.417  q=0.99
+
+== ndvi_pp ==  (variable, Spearman rho, permutation p, BH q)
+   other_mining_10km_ha       -0.51  p=0.023  q=0.61
+   footprint_2015_ha          -0.41  p=0.084  q=0.79
+   expansion_year             +0.45  p=0.160  q=0.79
+   growth_share               +0.33  p=0.170  q=0.79
+   n_controls                 -0.26  p=0.285  q=0.79
+   other_mining_30km_ha       -0.26  p=0.290  q=0.79
+   forest_0_5km_pct           -0.24  p=0.326  q=0.79
+   elevation_m                -0.22  p=0.363  q=0.79
+   built_share                -0.22  p=0.372  q=0.79
+   forest_0_5km_ha            -0.21  p=0.375  q=0.79
+
+== ndvi_ha ==  (variable, Spearman rho, permutation p, BH q)
+   other_mining_10km_ha       -0.47  p=0.040  q=0.62
+   built_share                -0.45  p=0.052  q=0.62
+   water_share                -0.41  p=0.072  q=0.62
+   slope_deg                  +0.38  p=0.121  q=0.65
+   expansion_year             +0.49  p=0.126  q=0.65
+   footprint_2015_ha          -0.34  p=0.156  q=0.68
+   protected_share            +0.29  p=0.222  q=0.74
+   dist_town_m                +0.28  p=0.227  q=0.74
+   forest_0_5km_ha            +0.24  p=0.322  q=0.81
+   forest_0_5km_pct           +0.24  p=0.325  q=0.81

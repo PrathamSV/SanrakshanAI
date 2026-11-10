@@ -1,0 +1,44 @@
+Outcome: excess loss in year t+1 within 0-5 km (pp of forest), mine minus weighted controls.
+log_area: change per 1 unit of ln(km2), i.e. a mine 2.7x larger. expansion_ha: change per 1 ha of new footprint in year t.
+
+== Hansen ==
+forest-weighted                  n=171 (19 mines)  R2=0.020  leave-one-mine-out R2=-0.020
+    log_area       -0.00442 [ -0.00951,  +0.01255]  p=0.308
+    expansion_ha   +0.00022 [ -0.00002,  +0.00075]  p=0.059
+forest-weighted + year effects   n=171 (19 mines)  R2=0.079  leave-one-mine-out R2=-0.044
+    log_area       -0.00334 [ -0.00707,  +0.01557]  p=0.392
+    expansion_ha   +0.00011 [ -0.00022,  +0.00064]  p=0.371
+unweighted                       n=171 (19 mines)  R2=0.011  leave-one-mine-out R2=-0.031
+    log_area       -0.00106 [ -0.00782,  +0.00944]  p=0.767
+    expansion_ha   +0.00022 [ +0.00003,  +0.00072]  p=0.022
+unweighted + year effects        n=171 (19 mines)  R2=0.041  leave-one-mine-out R2=-0.082
+    log_area       -0.00033 [ -0.00635,  +0.00966]  p=0.853
+    expansion_ha   +0.00015 [ -0.00005,  +0.00067]  p=0.133
+
+== NDVI-drop ==
+forest-weighted                  n=171 (19 mines)  R2=0.006  leave-one-mine-out R2=-0.024
+    log_area       +0.04663 [ -0.13334,  +0.79175]  p=0.454
+    expansion_ha   -0.00639 [ -0.03818,  -0.00148]  p=0.002
+forest-weighted + year effects   n=171 (19 mines)  R2=0.122  leave-one-mine-out R2=-0.020
+    log_area       +0.04566 [ -0.11606,  +0.55525]  p=0.415
+    expansion_ha   -0.00629 [ -0.04191,  -0.00065]  p=0.022
+unweighted                       n=171 (19 mines)  R2=0.006  leave-one-mine-out R2=-0.041
+    log_area       +0.02596 [ -0.26444,  +0.41833]  p=0.803
+    expansion_ha   -0.00826 [ -0.05041,  +0.00315]  p=0.154
+unweighted + year effects        n=171 (19 mines)  R2=0.146  leave-one-mine-out R2=+0.007
+    log_area       +0.00320 [ -0.29253,  +0.39153]  p=0.921
+    expansion_ha   -0.00611 [ -0.05168,  +0.00627]  p=0.338
+
+== NDVI-drop excl. 2020 & 2022 ==
+forest-weighted                  n=133 (19 mines)  R2=0.052  leave-one-mine-out R2=+0.022
+    log_area       +0.03036 [ -0.06729,  +0.21594]  p=0.518
+    expansion_ha   -0.00572 [ -0.02220,  +0.00059]  p=0.091
+forest-weighted + year effects   n=133 (19 mines)  R2=0.147  leave-one-mine-out R2=+0.015
+    log_area       +0.04572 [ -0.04838,  +0.25564]  p=0.334
+    expansion_ha   -0.00729 [ -0.02741,  +0.00011]  p=0.053
+unweighted                       n=133 (19 mines)  R2=0.018  leave-one-mine-out R2=-0.022
+    log_area       +0.02856 [ -0.17242,  +0.25812]  p=0.854
+    expansion_ha   -0.00559 [ -0.02899,  +0.01348]  p=0.347
+unweighted + year effects        n=133 (19 mines)  R2=0.050  leave-one-mine-out R2=-0.094
+    log_area       +0.02651 [ -0.17956,  +0.27482]  p=0.862
+    expansion_ha   -0.00540 [ -0.02916,  +0.01654]  p=0.415

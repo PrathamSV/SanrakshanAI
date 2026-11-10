@@ -1,0 +1,13 @@
+model,spec,term,coef_pp_per_sd,ci_lo,ci_hi,p_boot,n,r2,p_r2,loo_r2,nested_loo_r2
+Hansen excess (pp),unweighted,pretrend_2012_15_pct_yr,0.04519,-0.05974,0.54693,0.501,19,0.20218,0.28436,-0.70894,-2.46802
+Hansen excess (pp),unweighted,new_footprint_per_km2,0.06985,-0.03347,0.23337,0.246,19,0.20218,0.28436,-0.70894,-2.46802
+Hansen excess (pp),unweighted,n_controls,-0.09185,-0.38721,-0.03102,0.003,19,0.20218,0.28436,-0.70894,-2.46802
+Hansen excess (pp),forest-weighted,pretrend_2012_15_pct_yr,0.19612,0.07491,0.82981,0.011,19,0.42954,0.08846,0.09646,0.00995
+Hansen excess (pp),forest-weighted,new_footprint_per_km2,0.07697,-0.01464,0.23086,0.1,19,0.42954,0.08846,0.09646,0.00995
+Hansen excess (pp),forest-weighted,n_controls,-0.10313,-0.3309,-0.02636,0.021,19,0.42954,0.08846,0.09646,0.00995
+NDVI excess excl. 2020/22 (pp),unweighted,other_mining_10km_ha,-0.35327,-2.70507,1.55435,0.602,19,0.20219,0.33583,-0.39951,-2.40004
+NDVI excess excl. 2020/22 (pp),unweighted,footprint_2015_ha,-1.34482,-4.11026,1.42964,0.379,19,0.20219,0.33583,-0.39951,-2.40004
+NDVI excess excl. 2020/22 (pp),unweighted,growth_share,0.12425,-1.80584,2.61786,0.991,19,0.20219,0.33583,-0.39951,-2.40004
+NDVI excess excl. 2020/22 (pp),forest-weighted,other_mining_10km_ha,-0.1147,-2.66201,1.17123,0.675,19,0.23106,0.52374,-0.14546,-1.54235
+NDVI excess excl. 2020/22 (pp),forest-weighted,footprint_2015_ha,-0.97459,-2.872,1.24855,0.331,19,0.23106,0.52374,-0.14546,-1.54235
+NDVI excess excl. 2020/22 (pp),forest-weighted,growth_share,-1.07748,-2.54973,1.75865,0.365,19,0.23106,0.52374,-0.14546,-1.54235

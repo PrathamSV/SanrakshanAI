@@ -1,0 +1,25 @@
+Excess loss within 0-5 km, 2016-2025 (pp of 2015 forest). Coefficients are pp per 1 standard deviation of the predictor (log scale for skewed ones).
+
+== Hansen excess (pp) ~ pretrend_2012_15_pct_yr + new_footprint_per_km2 + n_controls ==
+unweighted: n=19  R2=0.20 (permutation p=0.284)  LOO R2=-0.71  nested LOO R2=-2.47
+    pretrend_2012_15_pct_yr      +0.045 pp/SD [  -0.060,   +0.547]  p=0.501
+    new_footprint_per_km2        +0.070 pp/SD [  -0.033,   +0.233]  p=0.246
+    n_controls                   -0.092 pp/SD [  -0.387,   -0.031]  p=0.003
+    (nested folds most often picked: pretrend_2012_15_pct_yr, n_controls, pre2016_excess_pp)
+forest-weighted: n=19  R2=0.43 (permutation p=0.088)  LOO R2=+0.10  nested LOO R2=+0.01
+    pretrend_2012_15_pct_yr      +0.196 pp/SD [  +0.075,   +0.830]  p=0.011
+    new_footprint_per_km2        +0.077 pp/SD [  -0.015,   +0.231]  p=0.100
+    n_controls                   -0.103 pp/SD [  -0.331,   -0.026]  p=0.021
+    (nested folds most often picked: pretrend_2012_15_pct_yr, n_controls, pre2016_excess_pp)
+
+== NDVI excess excl. 2020/22 (pp) ~ other_mining_10km_ha + footprint_2015_ha + growth_share ==
+unweighted: n=19  R2=0.20 (permutation p=0.336)  LOO R2=-0.40  nested LOO R2=-2.40
+    other_mining_10km_ha         -0.353 pp/SD [  -2.705,   +1.554]  p=0.602
+    footprint_2015_ha            -1.345 pp/SD [  -4.110,   +1.430]  p=0.379
+    growth_share                 +0.124 pp/SD [  -1.806,   +2.618]  p=0.991
+    (nested folds most often picked: other_mining_10km_ha, footprint_2015_ha, growth_share)
+forest-weighted: n=19  R2=0.23 (permutation p=0.524)  LOO R2=-0.15  nested LOO R2=-1.54
+    other_mining_10km_ha         -0.115 pp/SD [  -2.662,   +1.171]  p=0.675
+    footprint_2015_ha            -0.975 pp/SD [  -2.872,   +1.249]  p=0.331
+    growth_share                 -1.077 pp/SD [  -2.550,   +1.759]  p=0.365
+    (nested folds most often picked: other_mining_10km_ha, footprint_2015_ha, growth_share)
