@@ -10,18 +10,20 @@ from typing import Any
 
 import ee
 
-from .common import clamp_window, make_aoi, make_overlay, month_starts, new_report_meta, shift_years
+from .common import (CLOUD_SCORE_BAND, CLOUD_SCORE_PLUS, CLOUD_SCORE_THRESHOLD,
+                     clamp_window, make_aoi, make_overlay, mask_sentinel2_clouds,
+                     month_starts, new_report_meta, shift_years)
 from .stats_utils import anomaly, trend_from_monthly
 
-S2, CLOUD_SCORE, S3, S1, GSW = "COPERNICUS/S2_SR_HARMONIZED", "GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED", "COPERNICUS/S3/OLCI", "COPERNICUS/S1_GRD", "JRC/GSW1_4/GlobalSurfaceWater"
-CS_THRESHOLD, GLINT_NIR, MIN_WATER_PIXELS_S2, MIN_WATER_PIXELS_S3, MIN_PIXELS_S3 = 0.60, 0.06, 50, 25, 15
+S2, CLOUD_SCORE, S3, S1, GSW = "COPERNICUS/S2_SR_HARMONIZED", CLOUD_SCORE_PLUS, "COPERNICUS/S3/OLCI", "COPERNICUS/S1_GRD", "JRC/GSW1_4/GlobalSurfaceWater"
+CS_THRESHOLD, GLINT_NIR, MIN_WATER_PIXELS_S2, MIN_WATER_PIXELS_S3, MIN_PIXELS_S3 = CLOUD_SCORE_THRESHOLD, 0.06, 50, 25, 15
 SAR_WATER_VV_DB = -16
 
 
 def _s2_collection(aoi: ee.Geometry, start: str, end: str) -> ee.ImageCollection:
     source = ee.ImageCollection(S2).filterBounds(aoi).filterDate(start, end)
     cloud = ee.ImageCollection(CLOUD_SCORE)
-    return source.linkCollection(cloud, ["cs_cdf"]).map(_clean_s2)
+    return mask_sentinel2_clouds(source).map(_clean_s2)
 
 
 def _s2_limits(aoi: ee.Geometry) -> dict[str, str | None]:

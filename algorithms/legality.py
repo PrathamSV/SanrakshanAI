@@ -137,7 +137,7 @@ def run_legality_check(aoi: ee.Geometry, detected: ee.Image, hazard: str,
         protected = ee.Image(0).byte().paint(wdpa, 1).unmask(0).rename("protected")
         water = ee.Image("JRC/GSW1_4/GlobalSurfaceWater").select("max_extent").unmask(0)
         water_buffer = water.focalMax(radius=water_buffer_m, kernelType="circle", units="meters").gt(0).rename("water")
-        forest = ee.Image("UMD/hansen/global_forest_change_2023_v1_11").select("treecover2000").gt(30).unmask(0).rename("forest")
+        forest = ee.Image("UMD/hansen/global_forest_change_2025_v1_13").select("treecover2000").gt(30).unmask(0).rename("forest")
         layers = [detected, detected.And(protected).rename("protected_area"), detected.And(water_buffer).rename("water_buffer"), detected.And(forest).rename("forest")]
         lease_warning = None
         provided = lease_geojson is not None and hazard != "fire"
@@ -170,7 +170,7 @@ def run_legality_check(aoi: ee.Geometry, detected: ee.Image, hazard: str,
         return {"status": "ok", **verdict, "checks": checks, "protected_areas": areas,
                 "lease": {"provided": provided, "outside_ha": next((c["area_ha"] for c in checks if c["id"] == "outside_lease"), None), "warning": lease_warning},
                 "water_buffer_m": water_buffer_m,
-                "datasets": [{"name": "Protected Planet WDPA", "id": "WCMC/WDPA/current/polygons", "note": "Non-commercial terms; active statuses verified at runtime."}, {"name": "Global Surface Water", "id": "JRC/GSW1_4/GlobalSurfaceWater", "note": "Source: EC JRC/Google"}, {"name": "Hansen Global Forest Change", "id": "UMD/hansen/global_forest_change_2023_v1_11", "note": "2000 tree-cover baseline"}], "error": None}
+                "datasets": [{"name": "Protected Planet WDPA", "id": "WCMC/WDPA/current/polygons", "note": "Non-commercial terms; active statuses verified at runtime."}, {"name": "Global Surface Water", "id": "JRC/GSW1_4/GlobalSurfaceWater", "note": "Source: EC JRC/Google"}, {"name": "Hansen Global Forest Change", "id": "UMD/hansen/global_forest_change_2025_v1_13", "note": "2000 tree-cover baseline; loss data through 2025"}], "error": None}
     except Exception as exc:
         result = _empty(str(exc))
         result["lease"] = {"provided": lease_geojson is not None and hazard != "fire", "outside_ha": None, "warning": None}

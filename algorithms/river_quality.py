@@ -27,18 +27,19 @@ import time
 
 import ee
 
-from .common import fetch_png, make_overlay, new_report_meta
+from .common import (CLOUD_SCORE_PLUS, CLOUD_SCORE_THRESHOLD, fetch_png,
+                     make_overlay, new_report_meta)
 from .river_core import build_layout, river_periods, summarize
 
 LOG = logging.getLogger(__name__)
 
 S2 = "COPERNICUS/S2_SR_HARMONIZED"
-CLOUD_SCORE = "GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED"
+CLOUD_SCORE = CLOUD_SCORE_PLUS
 RIVER_SCALE_M = 10                       # the ONLY scale used by river mode
 GRID = {"crs": "EPSG:4326", "scale": RIVER_SCALE_M}
 BANDS = ["B2", "B3", "B4", "B5", "B8", "B11"]
 WINDOW_DAYS = 60
-CS_THRESHOLD = 0.60
+CS_THRESHOLD = CLOUD_SCORE_THRESHOLD
 SCENE_CLOUDY_MAX = 80
 NDWI_WATER = 0.0                         # McFeeters NDWI (B3, B8), both native 10 m
 MNDWI_GUARD = -0.2                       # B11 is 20 m, so it only vetoes clear non-water

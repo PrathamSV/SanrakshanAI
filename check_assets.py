@@ -37,12 +37,13 @@ def main() -> int:
 
     checks = [
         check("Sentinel-2 SR Harmonized", lambda: ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED").limit(1).size().getInfo()),
-        check("Hansen Global Forest Change 2023 v1.11", lambda: ee.Image("UMD/hansen/global_forest_change_2023_v1_11").bandNames().getInfo()),
-        check("ESA WorldCover v100", lambda: ee.ImageCollection("ESA/WorldCover/v100").first().bandNames().getInfo()),
+        check("Hansen Global Forest Change 2025 v1.13", lambda: ee.Image("UMD/hansen/global_forest_change_2025_v1_13").bandNames().getInfo()),
+        check("ESA WorldCover v200 (2021)", lambda: ee.ImageCollection("ESA/WorldCover/v200").first().bandNames().getInfo()),
         check("WDPA polygons", lambda: ee.FeatureCollection("WCMC/WDPA/current/polygons").limit(1).size().getInfo()),
         check("Global Surface Water max_extent", lambda: ee.Image("JRC/GSW1_4/GlobalSurfaceWater").bandNames().getInfo()),
         check("FIRMS", lambda: ee.ImageCollection("FIRMS").limit(1).size().getInfo()),
         check("Cloud Score+", lambda: ee.ImageCollection("GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED").first().bandNames().getInfo()),
+        check("Cloud Score+ linkCollection", lambda: ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED").limit(1).linkCollection(ee.ImageCollection("GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED"), ["cs_cdf"]).first().select("cs_cdf").bandNames().getInfo()),
         check("Sentinel-3 OLCI", lambda: ee.ImageCollection("COPERNICUS/S3/OLCI").first().bandNames().getInfo()),
         check("Sentinel-1 GRD", lambda: ee.ImageCollection("COPERNICUS/S1_GRD").first().bandNames().getInfo()),
         check("India boundary", lambda: ee.FeatureCollection("USDOS/LSIB_SIMPLE/2017").filter(ee.Filter.eq("country_na", "India")).size().getInfo()),

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import ee
 
-from .common import fetch_png, make_aoi, make_overlay, new_report_meta, thumb_url
+from .common import (CLOUD_SCORE_PLUS, CLOUD_SCORE_THRESHOLD, fetch_png, make_aoi,
+                     make_overlay, mask_sentinel2_clouds, new_report_meta, thumb_url)
 from .legality import run_legality_check
 
 FIRMS = "FIRMS"
@@ -17,6 +18,10 @@ def _mask_s2(image: ee.Image) -> ee.Image:
     scl = image.select("SCL")
     keep = scl.eq(2).Or(scl.eq(4)).Or(scl.eq(5)).Or(scl.eq(6)).Or(scl.eq(7))
     return image.updateMask(keep)
+
+
+def _mask_s2_collection(collection: ee.ImageCollection) -> ee.ImageCollection:
+    return mask_sentinel2_clouds(collection).map(_mask_s2)
 
 
 def _count(mask: ee.Image, area: ee.Geometry) -> float:
@@ -43,8 +48,8 @@ def run_fire_detection(latitude: float, longitude: float, radius: int, window_da
         hotspot, max_image, max_brightness = ee.Image(0).rename("hotspot"), ee.Image(0), None
     count_aoi, count_nearby = _count(hotspot, aoi), _count(hotspot, search)
     pre_start = start.advance(-60, "day")
-    pre_col = ee.ImageCollection(S2).filterBounds(search).filterDate(pre_start, start).map(_mask_s2)
-    post_col = ee.ImageCollection(S2).filterBounds(search).filterDate(start, end).map(_mask_s2)
+    pre_col = _mask_s2_collection(ee.ImageCollection(S2).filterBounds(search).filterDate(pre_start, start))
+    post_col = _mask_s2_collection(ee.ImageCollection(S2).filterBounds(search).filterDate(start, end))
     pre_n, post_n = pre_col.size().getInfo(), post_col.size().getInfo()
     pre_source = None
     burned = None
@@ -54,7 +59,7 @@ def run_fire_detection(latitude: float, longitude: float, radius: int, window_da
         pre_source = pre
         dnbr = pre.normalizedDifference(["B8", "B12"]).subtract(post.normalizedDifference(["B8", "B12"]))
         vegetated = pre.normalizedDifference(["B8", "B4"]).gt(0.3)
-        not_water = ee.ImageCollection("ESA/WorldCover/v100").first().select("Map").neq(80)
+        not_water = ee.ImageCollection("ESA/WorldCover/v200").first().select("Map").neq(80)
         burned = dnbr.gt(DNBR_THRESHOLD).And(vegetated).And(not_water).unmask(0).rename("detected")
         burn_status = "available"
         burned_area = float(burned.multiply(ee.Image.pixelArea()).reduceRegion(ee.Reducer.sum(), aoi, 20, maxPixels=1e9, tileScale=4).get("detected").getInfo() or 0) / 10_000
@@ -111,5 +116,5 @@ def run_fire_detection(latitude: float, longitude: float, radius: int, window_da
             "temporal_comparison": temporal_comparison,
             "hotspots": hotspots,
             "overlays": [layer for layer in overlays if layer],
-            "meta": {**new_report_meta(), "datasets": [{"name": "NASA LANCE FIRMS", "id": FIRMS, "version_or_period": f"{start.format('YYYY-MM-dd').getInfo()} to {end.advance(-1, 'day').format('YYYY-MM-dd').getInfo()}", "role": "1 km MODIS active-fire hotspots"}, {"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": "pre 60 days and selected post window", "role": "optional dNBR burned estimate"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v100", "version_or_period": "v100", "role": "water exclusion"}]},
+            "meta": {**new_report_meta(), "datasets": [{"name": "NASA LANCE FIRMS", "id": FIRMS, "version_or_period": f"{start.format('YYYY-MM-dd').getInfo()} to {end.advance(-1, 'day').format('YYYY-MM-dd').getInfo()}", "role": "1 km MODIS active-fire hotspots"}, {"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": "pre 60 days and selected post window", "role": "optional dNBR burned estimate"}, {"name": "Cloud Score+", "id": CLOUD_SCORE_PLUS, "version_or_period": f"cs_cdf >= {CLOUD_SCORE_THRESHOLD}", "role": "cloud and shadow masking"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v200", "version_or_period": "v200 (2021)", "role": "water exclusion"}]},
             "legality": legality, "result_title": f"Fire screening: red hotspots, orange burned estimate. Latest available FIRMS date: {latest_text}"}
