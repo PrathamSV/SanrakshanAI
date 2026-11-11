@@ -1,0 +1,13 @@
+Hansen, next 1 yr (test origins 2020-2024, 2275 zone-forecasts): R2 model +0.04 | persistence -0.39 | long-run -0.02; skill vs persistence +16%, vs long-run +1%; total lost 313 ha, predicted 208 ha
+Hansen, next 3 yr (test origins 2018-2022, 2275 zone-forecasts): R2 model -0.02 | persistence -0.14 | long-run -0.48; skill vs persistence -1%, vs long-run +15%; total lost 752 ha, predicted 528 ha
+Hansen, next 5 yr (test origins 2016-2020, 2275 zone-forecasts): R2 model -0.06 | persistence -0.72 | long-run -2.65; skill vs persistence +0%, vs long-run +26%; total lost 970 ha, predicted 1032 ha
+NDVI-drop, next 1 yr (test origins 2020-2024, 2275 zone-forecasts): R2 model -0.10 | persistence -2.92 | long-run -0.27; skill vs persistence +8%, vs long-run -23%; total lost 5083 ha, predicted 12090 ha
+NDVI-drop, next 3 yr (test origins 2021-2022, 910 zone-forecasts): R2 model -0.67 | persistence -4.10 | long-run -0.99; skill vs persistence -2%, vs long-run -40%; total lost 5961 ha, predicted 17027 ha
+NDVI-drop, next 5 yr: not enough history to back-test
+
+Forecast from 2025, mines' 0-5 km rings combined (forest-weighted), mine vs its controls:
+  Hansen 2026-2026: mines 0.02% of forest (7 ha across 19 mines), controls 0.01%, excess +0.01 pp
+  Hansen 2026-2028: mines 0.06% of forest (15 ha across 19 mines), controls 0.04%, excess +0.02 pp
+  Hansen 2026-2030: mines 0.08% of forest (21 ha across 19 mines), controls 0.05%, excess +0.03 pp
+  NDVI 2026-2026: mines 0.96% of forest (257 ha across 19 mines), controls 0.59%, excess +0.37 pp
+  NDVI 2026-2028: mines 2.78% of forest (744 ha across 19 mines), controls 1.69%, excess +1.10 pp

@@ -88,6 +88,53 @@ def build_legend_html(overlays: list[dict]) -> str:
     )
 
 
+RING_FILL_OPACITY = 0.35
+
+
+def _fmt_ha(value: Any) -> str:
+    try:
+        return f"{float(value):.2f}"
+    except (TypeError, ValueError):
+        return "n/a"
+
+
+def _add_forest_rings(map_object: folium.Map, forecast: Any) -> dict | None:
+    """Translucent prediction rings (vector GeoJSON) coloured by predicted loss; returns their legend."""
+    if not isinstance(forecast, dict) or forecast.get("status") != "ok":
+        return None
+    group = folium.FeatureGroup(name=escape(f"Predicted forest loss, {forecast.get('years', '')}"), show=True)
+    drawn = 0
+    for row in forecast.get("rings", []):
+        geometry = row.get("geometry")
+        if not isinstance(geometry, dict):
+            continue
+        colour = str(row.get("color", "#bdbdbd"))
+        tip = (f"{row.get('ring', '')}: predicted loss {_fmt_ha(row.get('predicted_loss_ha'))} ha "
+               f"({_fmt_ha(row.get('predicted_loss_pct'))} % of {_fmt_ha(row.get('forest_ha'))} ha forest); "
+               f"last 5 years {_fmt_ha(row.get('observed_loss_last5_ha'))} ha")
+        try:
+            folium.GeoJson(
+                {"type": "Feature", "geometry": geometry, "properties": {}},
+                style_function=lambda _feature, c=colour: {"fillColor": c, "color": c, "weight": 1, "opacity": 0.9, "fillOpacity": RING_FILL_OPACITY},
+                tooltip=escape(tip),
+            ).add_to(group)
+            drawn += 1
+        except (TypeError, ValueError):
+            continue
+    footprint = forecast.get("footprint_geometry")
+    if isinstance(footprint, dict):
+        try:
+            folium.GeoJson({"type": "Feature", "geometry": footprint, "properties": {}},
+                           style_function=lambda _feature: {"color": "#111827", "weight": 2, "dashArray": "6,4", "fillOpacity": 0},
+                           tooltip="Mine footprint used for the rings").add_to(group)
+        except (TypeError, ValueError):
+            pass
+    if not drawn:
+        return None
+    group.add_to(map_object)
+    return forecast.get("legend")
+
+
 def _add_tile_layers(map_object: folium.Map, overlays: list[dict], latitude: float) -> None:
     for layer in overlays:
         url = layer.get("tile_url")
@@ -137,6 +184,7 @@ def build_map(state: dict) -> folium.Map:
     ).add_to(map_object)
     overlays = state.get("overlays", [])
     _add_tile_layers(map_object, overlays, latitude)
+    ring_legend = _add_forest_rings(map_object, state.get("forest_rings"))
 
     river_mode = state.get("draw_mode") == "river"
     if not river_mode:
@@ -221,7 +269,8 @@ def build_map(state: dict) -> folium.Map:
     MousePosition(position="bottomright", separator=" | ", num_digits=5).add_to(map_object)
     # A static Folium legend cannot follow layer-control clicks, so show the
     # legend for the initially visible raster instead of five overlapping keys.
-    legend = build_legend_html([layer for layer in overlays if layer.get("shown", True)])
+    legend = build_legend_html([layer for layer in overlays if layer.get("shown", True)]
+                               + ([{"name": "Predicted forest loss", "legend": ring_legend}] if ring_legend else []))
     if legend:
         map_object.get_root().html.add_child(folium.Element(legend))
     folium.LayerControl(collapsed=False).add_to(map_object)

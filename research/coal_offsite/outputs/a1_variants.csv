@@ -1,0 +1,6 @@
+variant,radius_km,tolerance_ha,mines_ok,controls_total,chosen
+r30km_tol0ha,30,0,1,3,0
+r30km_tol50ha,30,50,9,28,0
+r20km_tol0ha,20,0,10,36,0
+r20km_tol50ha,20,50,13,47,0
+r10km_tol0ha,10,0,19,73,1

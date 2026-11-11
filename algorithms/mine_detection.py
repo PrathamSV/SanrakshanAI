@@ -115,7 +115,18 @@ def run_mine_detection(latitude: float, longitude: float, radius: int, legality_
     before_url, after_url = thumb_url(detected["baseline_rgb"], aoi), thumb_url(detected["recent_rgb"], aoi)
     options = legality_options or {}
     kwargs = {k: options[k] for k in ("water_buffer_m", "lease_geojson", "scale") if k in options}
+    forecast = None
+    if options.get("forest_forecast_years"):
+        from .forest_forecast import failed, run_forest_forecast
+        years = int(options["forest_forecast_years"])
+        try:
+            forecast = run_forest_forecast(latitude, longitude, aoi, detected["mine"], years)
+        except Exception as exc:  # the prediction is optional; never fail the mine analysis because of it
+            forecast = failed(years, exc)
     legality = run_legality_check(aoi, detected["mine"], "mining", **kwargs) if options.get("enabled", True) else {"status": "skipped", "error": None, "checks": [], "protected_areas": [], "reasons": [], "verdict": None, "lease": {"provided": False, "outside_ha": None, "warning": None}, "water_buffer_m": options.get("water_buffer_m", 100), "datasets": []}
+    datasets = [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {RECENT}, baseline {BASELINE}", "role": "spectral detection"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v100", "version_or_period": "v100", "role": "land-cover exclusions"}]
+    if forecast and forecast.get("status") == "ok":
+        datasets += forecast["datasets"]
     return {
         "analysis_type": "Mine Detection",
         "inputs": {"latitude": latitude, "longitude": longitude, "radius_meters": radius},
@@ -131,7 +142,8 @@ def run_mine_detection(latitude: float, longitude: float, radius: int, legality_
             "after_label": "Recent composite (2023-2024)",
             "note": "Swipe between cloud-screened Sentinel-2 median composites. Spectral differences are screening evidence and require visual or field verification.",
         },
-        "meta": {**new_report_meta(), "datasets": [{"name": "Sentinel-2 SR Harmonized", "id": S2, "version_or_period": f"recent {RECENT}, baseline {BASELINE}", "role": "spectral detection"}, {"name": "ESA WorldCover", "id": "ESA/WorldCover/v100", "version_or_period": "v100", "role": "land-cover exclusions"}]},
+        "meta": {**new_report_meta(), "datasets": datasets},
+        "forest_forecast": forecast,
         "legality": legality,
         "overlays": [item for item in [make_overlay(detected["original"], {}, "recent_rgb", "Recent composite (true colour)", native_resolution_m=20), make_overlay(detected["mine"].selfMask(), {"palette":["#00BFFF"]}, "mine_fill", "Detected mine area", opacity=.5, native_resolution_m=20, legend={"title":"Mining detection","items":[{"label":"Mine fill","color":"#00BFFF"},{"label":"Mine outline","color":"#00FF44"}]}), make_overlay(detected["edge"].selfMask(), {"palette":["#00FF44"]}, "mine_outline", "Mine outline", native_resolution_m=20)] if item],
         "result_title": "Detected Mine Areas (blue fill, green outline)",

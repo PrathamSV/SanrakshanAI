@@ -202,9 +202,37 @@ def _add_detection_details(story: list, result: dict, styles: dict[str, Paragrap
 
     elif analysis_type == "Mine Detection":
         story.append(_paragraph("Detected mine area is a spectral screening mask for potential open-cast mining. It requires visual, field, and permitting-record verification before being used for enforcement or legal conclusions.", styles["body"]))
+        _add_forest_forecast(story, result.get("forest_forecast"), styles)
 
     elif analysis_type == "Deforestation Detection":
         story.append(_paragraph("The confirmed-loss area is the overlap of an NDVI-loss screen and Hansen historical loss information. It is a conservative satellite-screening result, not a legal forest-boundary determination.", styles["body"]))
+
+
+def _add_forest_forecast(story: list, forecast: dict | None, styles: dict[str, ParagraphStyle]) -> None:
+    """Optional mining section: predicted Hansen forest loss in rings around the mine."""
+    if not forecast:
+        return
+    years = forecast.get("years") or f"next {forecast.get('horizon_years')} years"
+    if forecast.get("status") != "ok":
+        story.append(_paragraph(f"A forest-loss prediction was requested but could not be calculated: {forecast.get('error')}", styles["body"]))
+        return
+    rows = [[row.get("ring"), _display(row.get("forest_ha"), 2), _display(row.get("observed_loss_last5_ha"), 2),
+             _display(row.get("predicted_loss_ha"), 2), _display(row.get("predicted_loss_pct"), 3)] for row in forecast.get("rings", [])]
+    rows.append(["All rings (0-10 km)", _display(sum(r.get("forest_ha") or 0.0 for r in forecast.get("rings", [])), 2),
+                 _display(sum(r.get("observed_loss_last5_ha") or 0.0 for r in forecast.get("rings", [])), 2),
+                 _display(forecast.get("total_predicted_ha"), 2), ""])
+    _add_table(story, f"Predicted forest loss around the mine, {years}",
+               ["Ring (distance from mine)", "Forest in ring (ha)", "Hansen loss, last 5 years (ha)", f"Predicted loss {years} (ha)", "Predicted loss (% of forest)"],
+               rows, [3.4 * cm, 3.2 * cm, 3.8 * cm, 3.8 * cm, 3.8 * cm], styles)
+    model = forecast.get("model", {})
+    story.append(_paragraph(
+        f"Rings are measured from {forecast.get('footprint_source')} (about {_display(forecast.get('footprint_ha'), 0)} ha), with mapped mining land "
+        f"inside the rings excluded. Forest is {model.get('forest_definition', 'Hansen tree cover')}, minus later loss. The prediction uses a ridge "
+        f"regression on each ring's past Hansen loss (last 1, 3, 5 and 10 years), distance band and forest area, trained on {model.get('trained_on')}. "
+        f"In back-testing at this horizon it predicted {_display(model.get('backtest_predicted_ha'), 0)} ha of total loss against "
+        f"{_display(model.get('backtest_actual_ha'), 0)} ha observed across all sites, but its site-level fit was weak (R2 {_display(model.get('backtest_r2'), 2)}).",
+        styles["body"]))
+    story.append(_paragraph(forecast.get("caveat"), styles["body"]))
 
 
 def _change(now: Any, change: Any, digits: int = 6) -> str:
@@ -293,6 +321,12 @@ def _report_payload(result: dict) -> dict:
         "gases": gases, "water_body": result.get("water_body"), "indicators": water,
         "river_segments": [{key: row.get(key) for key in ("id", "start_km", "end_km", "flags", "turbidity_change", "chlorophyll_change", "sediment_change", "gained_ha", "lost_ha", "confidence_now", "confidence_then", "confidence_note", "comparison_note", "new_water_turbidity_vs_stable", "new_water_chlorophyll_vs_stable", "new_water_sediment_vs_stable")} for row in result.get("segments", [])[:40]] if result.get("river") else None,
         "legality": {key: result.get("legality", {}).get(key) for key in ("status", "verdict", "reasons", "checks", "lease")},
+        "forest_loss_prediction": ({
+            "years": result["forest_forecast"].get("years"), "footprint_source": result["forest_forecast"].get("footprint_source"),
+            "total_predicted_ha": result["forest_forecast"].get("total_predicted_ha"), "caveat": result["forest_forecast"].get("caveat"),
+            "rings": [{key: row.get(key) for key in ("ring", "forest_ha", "observed_loss_last5_ha", "predicted_loss_ha", "predicted_loss_pct")}
+                      for row in result["forest_forecast"].get("rings", [])],
+        } if (result.get("forest_forecast") or {}).get("status") == "ok" else None),
         "meta": {key: result.get("meta", {}).get(key) for key in ("generated_utc", "datasets", "thresholds", "notes")},
     }
 

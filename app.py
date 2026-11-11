@@ -77,6 +77,7 @@ HELP = {
     "timeline": "The available data periods and the time this screening was generated. These are evidence records, not a reconstruction of when an event began.",
     "comparison": "A visual comparison of two cloud-screened Sentinel-2 median composites. It can reveal potential land change, but season, crop cycles, atmospheric conditions, or residual cloud can also change the image.",
     "river": "River mode maps water at a fixed 10 m scale inside a drawn search rectangle and/or along anchor points, cuts the river into short segments, and compares each segment with the rest of the river and with itself in earlier years. Indicators are relative satellite signals, not laboratory measurements.",
+    "forest_forecast": "Optional. Predicts Hansen forest loss over the next 1, 3 or 5 years in rings 0-1, 1-2, 2-5 and 5-10 km around the mine footprint, using a model trained on past loss around coal mines in Chhattisgarh, Jharkhand and Odisha. It is a screening estimate: reasonable for totals across many sites, unreliable for a single site.",
     "fast_detection": "A deliberately coarse, recent-change screen. It uses broad translucent hotspots for prioritisation, not precise boundaries or confirmed impacts. Run the full analysis before acting on a finding.",
 }
 GAS_HELP = {
@@ -94,6 +95,7 @@ class AnalysisRequest:
     legality_enabled: bool; water_buffer_m: int; lease_bytes: bytes | None; fire_window_days: int
     gases: tuple[str, ...]; years_back: int; fast_detection: bool
     water_mode: str = "Water body"; river_corridor_m: int = 600; river_segment_m: int = 500
+    forest_forecast_years: int | None = None
     fire_event_date: str | None = None; fire_anchors: list[tuple[float, float]] | None = None
 
     @property
@@ -366,6 +368,12 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     fast_detection = False if river else st.sidebar.toggle("Fast detection", value=False, help=HELP["fast_detection"])
     if river:
         st.sidebar.caption("Fast detection does not apply to river mode, which always runs at 10 m.")
+    forecast_years = None
+    if analysis_type == "Mine Detection" and not fast_detection:
+        if st.sidebar.toggle("Predict forest loss around the mine", value=False, key="forest_forecast_on", help=HELP["forest_forecast"]):
+            forecast_years = st.sidebar.selectbox("Prediction horizon", [1, 3, 5], index=2, key="forest_forecast_years",
+                                                  format_func=lambda years: f"Next {years} year{'s' if years > 1 else ''}")
+            st.sidebar.caption("Uses the selected location. Adds rings out to 10 km on the map, a table, and a report section. Adds roughly 10-30 s to the analysis.")
     if fast_detection:
         st.sidebar.caption("Coarse recent-change triage shown as hotspots only: about 60 m for Sentinel-2 land/water screens, 1 km for FIRMS fire alerts, and 2 km for Sentinel-5P NO2. Hotspots are not boundaries.")
     fire_window = st.sidebar.slider("Fire window (days)", 1, 30, 7) if analysis_type == "Forest Fire Detection" and not fast_detection else 7
@@ -415,7 +423,7 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     if active_result:
         with st.sidebar.expander("Report", expanded=False):
             render_report_actions(active_result, sidebar=True)
-    return AnalysisRequest(latitude, longitude, radius, analysis_type, st.sidebar.button("Run fast detection" if fast_detection else ("Analyze river" if river else "Analyze"), type="primary", width="stretch"), enabled, buffer, upload.getvalue() if upload else None, fire_window, gases, years_back, fast_detection, water_mode, corridor_m, segment_m, fire_event_date, fire_anchors)
+    return AnalysisRequest(latitude, longitude, radius, analysis_type, st.sidebar.button("Run fast detection" if fast_detection else ("Analyze river" if river else "Analyze"), type="primary", width="stretch"), enabled, buffer, upload.getvalue() if upload else None, fire_window, gases, years_back, fast_detection, water_mode, corridor_m, segment_m, forecast_years, fire_event_date, fire_anchors)
 
 
 def parse_anchor_text(text: str) -> tuple[list[tuple[float, float]], list[str]]:
@@ -503,9 +511,10 @@ def render_interactive_map(request: AnalysisRequest, result: dict | None, violat
                 "gas": selected_gas,
             }
     analysed_pin = None if not result or result.get("river") else [result["inputs"]["latitude"], result["inputs"]["longitude"]]
+    forest_rings = (result or {}).get("forest_forecast") if (result or {}).get("analysis_type") == "Mine Detection" else None
     try:
         river_state = {"draw_mode": "river", "river_window": st.session_state.get("river_window"), "river_anchors": st.session_state.get("river_anchors", [])} if request.river else {}
-        returned = render_map({**river_state, "pin": [request.latitude, request.longitude], "radius": request.radius, "view": st.session_state.get("map_view", {"center":[request.latitude, request.longitude], "zoom":5}), "overlays": overlays, "hotspots": (result or {}).get("hotspots", []), "violations": violations, "air_footprint": air_footprint, "analysed_pin": analysed_pin, "enable_draw": True}, "monitoring_map")
+        returned = render_map({**river_state, "pin": [request.latitude, request.longitude], "radius": request.radius, "view": st.session_state.get("map_view", {"center":[request.latitude, request.longitude], "zoom":5}), "overlays": overlays, "hotspots": (result or {}).get("hotspots", []), "violations": violations, "air_footprint": air_footprint, "analysed_pin": analysed_pin, "forest_rings": forest_rings, "enable_draw": True}, "monitoring_map")
     except Exception as exc:
         st.warning(f"Map unavailable: {exc}")
         return False
@@ -694,7 +703,8 @@ def run_selected_analysis(request: AnalysisRequest, lease_geojson: dict | None) 
         return run_river_quality(st.session_state.get("river_anchors", []), st.session_state.get("river_window"), request.river_corridor_m, request.river_segment_m, request.years_back)
     if request.fast_detection:
         return run_fast_detection(request.analysis_type, request.latitude, request.longitude, request.radius)
-    options = {"enabled": request.legality_enabled, "water_buffer_m": request.water_buffer_m, "lease_geojson": lease_geojson}
+    options = {"enabled": request.legality_enabled, "water_buffer_m": request.water_buffer_m, "lease_geojson": lease_geojson,
+               "forest_forecast_years": request.forest_forecast_years}
     if request.analysis_type == "Mine Detection": return run_mine_detection(request.latitude, request.longitude, request.radius, options)
     if request.analysis_type == "Forest Fire Detection": return run_fire_detection(request.latitude, request.longitude, request.radius, request.fire_window_days, options, request.fire_event_date, request.fire_anchors)
     if request.analysis_type == "Air Quality Monitoring": return run_air_quality(request.latitude, request.longitude, request.radius, request.gases, request.years_back)
@@ -911,6 +921,30 @@ def render_river(result: dict) -> None:
         st.caption(f"River analysis computed in {result['elapsed_s']} s at {RIVER_SCALE_M} m (map tiles load separately).")
 
 
+def render_forest_forecast(result: dict) -> None:
+    forecast = result.get("forest_forecast")
+    if not forecast:
+        return
+    years = forecast.get("years") or f"next {forecast.get('horizon_years')} years"
+    st.subheader(f"Predicted forest loss around the mine ({years})", help=HELP["forest_forecast"])
+    if forecast.get("status") != "ok":
+        st.warning(f"The forest-loss prediction could not be calculated; the mine analysis is unaffected. Details: {forecast.get('error')}")
+        return
+    st.caption(f"Rings are measured from {forecast['footprint_source']} (about {forecast['footprint_ha']:.0f} ha). "
+               "Mapped mining land inside the rings is excluded. Forest = Hansen tree cover of at least 10 % in 2000, minus later loss.")
+    table = pd.DataFrame([{
+        "Ring": row["ring"],
+        "Forest in ring (ha)": row["forest_ha"],
+        "Hansen loss, last 5 years (ha)": row["observed_loss_last5_ha"],
+        f"Predicted loss {years} (ha)": row["predicted_loss_ha"],
+        "Predicted loss (% of forest)": row["predicted_loss_pct"],
+    } for row in forecast["rings"]])
+    st.dataframe(table, hide_index=True, width="stretch", column_config={
+        column: st.column_config.NumberColumn(format="%.2f") for column in table.columns if column != "Ring"})
+    st.metric(f"Total predicted loss within 10 km, {years}", f"{forecast['total_predicted_ha']:.2f} ha")
+    st.caption(forecast["caveat"])
+
+
 def render_fire_ai_diagnostics(result: dict) -> None:
     """Display adaptive Otsu ML diagnostics and probabilistic burn severity for fire detections."""
     if result.get("analysis_type") != "Forest Fire Detection":
@@ -1041,6 +1075,8 @@ def main() -> None:
         render_monitoring(result)
         render_evidence_timeline(result)
         return
+    if result["analysis_type"] == "Mine Detection":
+        render_forest_forecast(result)
     render_fire_ai_diagnostics(result)
     render_legality(result.get("legality", {}))
     comparison = result.get("temporal_comparison")

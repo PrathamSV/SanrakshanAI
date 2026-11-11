@@ -1,0 +1,25 @@
+outcome,spec,term,coef,ci_lo,ci_hi,p_boot,n_rows,n_mines,r2,loo_r2,mean_excess_pp
+Hansen,forest-weighted,log_area,-0.004419,-0.009507,0.012548,0.308,171,19,0.019923,-0.019942,0.005953
+Hansen,forest-weighted,expansion_ha,0.000223,-1.8e-05,0.000749,0.059,171,19,0.019923,-0.019942,0.005953
+Hansen,forest-weighted + year effects,log_area,-0.003339,-0.00707,0.01557,0.392,171,19,0.078564,-0.044043,0.005953
+Hansen,forest-weighted + year effects,expansion_ha,0.000109,-0.000218,0.000636,0.371,171,19,0.078564,-0.044043,0.005953
+Hansen,unweighted,log_area,-0.001056,-0.007818,0.009436,0.767,171,19,0.010568,-0.030893,0.008621
+Hansen,unweighted,expansion_ha,0.00022,3.4e-05,0.000718,0.022,171,19,0.010568,-0.030893,0.008621
+Hansen,unweighted + year effects,log_area,-0.000327,-0.006351,0.009659,0.853,171,19,0.041404,-0.082079,0.008621
+Hansen,unweighted + year effects,expansion_ha,0.000151,-4.9e-05,0.00067,0.133,171,19,0.041404,-0.082079,0.008621
+NDVI-drop,forest-weighted,log_area,0.046629,-0.133339,0.79175,0.454,171,19,0.005646,-0.023812,0.35856
+NDVI-drop,forest-weighted,expansion_ha,-0.006393,-0.038183,-0.001481,0.002,171,19,0.005646,-0.023812,0.35856
+NDVI-drop,forest-weighted + year effects,log_area,0.045662,-0.116061,0.555249,0.415,171,19,0.122258,-0.020402,0.35856
+NDVI-drop,forest-weighted + year effects,expansion_ha,-0.006293,-0.04191,-0.000654,0.022,171,19,0.122258,-0.020402,0.35856
+NDVI-drop,unweighted,log_area,0.025958,-0.264443,0.418326,0.803,171,19,0.006235,-0.041002,0.300719
+NDVI-drop,unweighted,expansion_ha,-0.008256,-0.050409,0.003154,0.154,171,19,0.006235,-0.041002,0.300719
+NDVI-drop,unweighted + year effects,log_area,0.003198,-0.292531,0.39153,0.921,171,19,0.145836,0.007408,0.300719
+NDVI-drop,unweighted + year effects,expansion_ha,-0.006112,-0.051676,0.006267,0.338,171,19,0.145836,0.007408,0.300719
+NDVI-drop excl. 2020 & 2022,forest-weighted,log_area,0.030364,-0.067286,0.215943,0.518,133,19,0.052265,0.022039,0.111328
+NDVI-drop excl. 2020 & 2022,forest-weighted,expansion_ha,-0.00572,-0.022196,0.000589,0.091,133,19,0.052265,0.022039,0.111328
+NDVI-drop excl. 2020 & 2022,forest-weighted + year effects,log_area,0.045719,-0.048385,0.255641,0.334,133,19,0.147473,0.014639,0.111328
+NDVI-drop excl. 2020 & 2022,forest-weighted + year effects,expansion_ha,-0.00729,-0.027414,0.000109,0.053,133,19,0.147473,0.014639,0.111328
+NDVI-drop excl. 2020 & 2022,unweighted,log_area,0.028558,-0.172423,0.258125,0.854,133,19,0.018263,-0.022019,0.066313
+NDVI-drop excl. 2020 & 2022,unweighted,expansion_ha,-0.005586,-0.028993,0.013483,0.347,133,19,0.018263,-0.022019,0.066313
+NDVI-drop excl. 2020 & 2022,unweighted + year effects,log_area,0.026509,-0.179558,0.274822,0.862,133,19,0.050053,-0.094123,0.066313
+NDVI-drop excl. 2020 & 2022,unweighted + year effects,expansion_ha,-0.005397,-0.029164,0.01654,0.415,133,19,0.050053,-0.094123,0.066313
