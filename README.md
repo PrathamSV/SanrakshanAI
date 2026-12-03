@@ -18,9 +18,14 @@ earthengine authenticate
 ```
 & login to the same rvce email
 
+For Streamlit deployment, add the service-account JSON fields under a `[gee_service_account]`
+table in Streamlit secrets. The app uses that account when present; otherwise, it uses the
+regular Earth Engine authentication configured above. Keep the private key in Streamlit secrets
+and never commit it.
+
 ### 3. Configure application settings
 For local development, create `.env` by copying `.env.example` and replace the placeholder project ID.
-When deploying on Streamlit, add the needed settings as top-level entries in Streamlit secrets
+When deploying on Streamlit, add other needed settings as top-level entries in Streamlit secrets
 (for example, `EARTH_ENGINE_PROJECT = "your-project-id"`). Streamlit secrets take precedence;
 settings not provided there fall back to the local `.env` file.
 

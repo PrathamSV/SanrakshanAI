@@ -1,6 +1,7 @@
 """Streamlit frontend for satellite monitoring and environmental screening."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 import base64
@@ -114,10 +115,28 @@ class AnalysisRequest:
 @st.cache_resource(show_spinner=False)
 def initialize_earth_engine() -> bool:
     import ee
-    project = os.getenv("EARTH_ENGINE_PROJECT")
-    if not project:
-        raise ValueError("EARTH_ENGINE_PROJECT is not set. Add it to Streamlit secrets or your .env file.")
-    ee.Initialize(project=project)
+    try:
+        service_account = st.secrets.get("gee_service_account")
+    except StreamlitSecretNotFoundError:
+        service_account = None
+
+    if service_account is not None:
+        if not isinstance(service_account, Mapping):
+            raise ValueError("gee_service_account must be a TOML table in Streamlit secrets.")
+        email = service_account.get("client_email")
+        private_key = service_account.get("private_key")
+        project = service_account.get("project_id") or os.getenv("EARTH_ENGINE_PROJECT")
+        if not email or not private_key:
+            raise ValueError("gee_service_account must include client_email and private_key.")
+        if not project:
+            raise ValueError("Set project_id in gee_service_account or EARTH_ENGINE_PROJECT in .env.")
+        credentials = ee.ServiceAccountCredentials(email, key_data=private_key)
+        ee.Initialize(credentials, project=project)
+    else:
+        project = os.getenv("EARTH_ENGINE_PROJECT")
+        if not project:
+            raise ValueError("EARTH_ENGINE_PROJECT is not set. Add it to Streamlit secrets or your .env file.")
+        ee.Initialize(project=project)
     return True
 
 def fmt(value: float | int | None, digits: int = 3, suffix: str = "") -> str:
