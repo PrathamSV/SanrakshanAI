@@ -12,6 +12,17 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 from dotenv import load_dotenv
+from streamlit.errors import StreamlitSecretNotFoundError
+
+try:
+    for key, value in st.secrets.items():
+        if isinstance(value, (str, int, float, bool)):
+            os.environ[key] = str(value)
+except StreamlitSecretNotFoundError:
+    pass
+
+load_dotenv()
+
 from algorithms.air_quality import GASES, render_air_comparison, run_air_quality
 from algorithms.deforestation import run_deforestation
 from algorithms.fast_detection import FAST_SCALE_M, run_fast_detection
@@ -39,8 +50,6 @@ from crowdsourced_client import (
     register,
     update_violation,
 )
-
-load_dotenv()
 
 APP_TITLE = "Satellite Monitoring and Environmental Analysis"
 DEFAULT_LATITUDE, DEFAULT_LONGITUDE, DEFAULT_RADIUS_METERS = 20.5937, 78.9629, 1000
@@ -107,7 +116,7 @@ def initialize_earth_engine() -> bool:
     import ee
     project = os.getenv("EARTH_ENGINE_PROJECT")
     if not project:
-        raise ValueError("EARTH_ENGINE_PROJECT is not set. Add it to your .env file.")
+        raise ValueError("EARTH_ENGINE_PROJECT is not set. Add it to Streamlit secrets or your .env file.")
     ee.Initialize(project=project)
     return True
 

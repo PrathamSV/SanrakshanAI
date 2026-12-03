@@ -18,8 +18,11 @@ earthengine authenticate
 ```
 & login to the same rvce email
 
-### 3. Setup .env
-Create `.env` and copy `.env.example` into it and replace the placeholder project ID with yours.
+### 3. Configure application settings
+For local development, create `.env` by copying `.env.example` and replace the placeholder project ID.
+When deploying on Streamlit, add the needed settings as top-level entries in Streamlit secrets
+(for example, `EARTH_ENGINE_PROJECT = "your-project-id"`). Streamlit secrets take precedence;
+settings not provided there fall back to the local `.env` file.
 
 ### 4. Run the application
 ```powershell
