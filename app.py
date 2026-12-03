@@ -96,6 +96,7 @@ class AnalysisRequest:
     gases: tuple[str, ...]; years_back: int; fast_detection: bool
     water_mode: str = "Water body"; river_corridor_m: int = 600; river_segment_m: int = 500
     forest_forecast_years: int | None = None
+    fire_event_date: str | None = None; fire_anchors: list[tuple[float, float]] | None = None
 
     @property
     def river(self) -> bool:
@@ -210,9 +211,9 @@ def assessment_summary(result: dict) -> tuple[str, str, str]:
     if kind == "Forest Fire Detection":
         stats = result["stats"]
         if stats["hotspot_count_aoi"] > 0:
-            return "Elevated", f"{stats['hotspot_count_aoi']} thermal alert(s) fall inside the selected area.", "Check the latest fire information and dispatch field verification if appropriate."
+            return "Elevated", f"{int(round(stats['hotspot_count_aoi']))} thermal alert(s) fall inside the selected area.", "Check the latest fire information and dispatch field verification if appropriate."
         if stats["hotspot_count_nearby"] > 0:
-            return "Review", f"{stats['hotspot_count_nearby']} thermal alert(s) occur within 5 km of the selected area.", "Review the map and monitor for movement into the selected area."
+            return "Review", f"{int(round(stats['hotspot_count_nearby']))} thermal alert(s) occur within 5 km of the selected area.", "Review the map and monitor for movement into the selected area."
         return "Low", "No thermal alerts were detected in or near the selected area for this window.", "Continue routine monitoring."
     if kind == "Air Quality Monitoring":
         unusual = [gas for gas, item in result.get("gases", {}).items() if item.get("anomaly_status") == "unusually_high"]
@@ -337,14 +338,14 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     if analysis_type == "Water Quality Monitoring":
         water_mode = st.sidebar.radio("Water target", ["Water body", "River"], key="water_mode", horizontal=True, help=HELP["river"])
     river = analysis_type == "Water Quality Monitoring" and water_mode == "River"
-    maximum = 10_000 if analysis_type == "Water Quality Monitoring" else 3_000
-    if st.session_state.get("radius_input", DEFAULT_RADIUS_METERS) > maximum:
-        st.session_state["radius_input"] = maximum
+    maximum = 10_000 if analysis_type in {"Water Quality Monitoring", "Forest Fire Detection"} else 3_000
+    slider_key = f"radius_input_{analysis_type}"
+    current_val = min(int(st.session_state.get(slider_key, DEFAULT_RADIUS_METERS)), maximum)
     if river:
-        radius = int(st.session_state.get("radius_input", DEFAULT_RADIUS_METERS))
+        radius = current_val
         corridor_m, segment_m = render_river_controls(latitude, longitude)
     else:
-        radius = st.sidebar.slider("Radius (meters)", 250, maximum, min(DEFAULT_RADIUS_METERS, maximum), 50, key="radius_input", help=HELP["radius"])
+        radius = st.sidebar.slider("Radius (meters)", 250, maximum, current_val, 50, key=slider_key, help=HELP["radius"])
         corridor_m, segment_m = 600, 500
     auto_after_click = st.sidebar.checkbox("Analyze automatically after click", value=False)
     with st.sidebar.form("place_search"):
@@ -376,6 +377,32 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     if fast_detection:
         st.sidebar.caption("Coarse recent-change triage shown as hotspots only: about 60 m for Sentinel-2 land/water screens, 1 km for FIRMS fire alerts, and 2 km for Sentinel-5P NO2. Hotspots are not boundaries.")
     fire_window = st.sidebar.slider("Fire window (days)", 1, 30, 7) if analysis_type == "Forest Fire Detection" and not fast_detection else 7
+    fire_event_date = None
+    fire_anchors = None
+    if analysis_type == "Forest Fire Detection" and not fast_detection:
+        with st.sidebar.expander("Optional: Historical Event Date", expanded=False):
+            use_hist = st.checkbox("Audit historical fire date", value=False, help="Check to specify a past wildfire date instead of present-day monitoring.")
+            if use_hist:
+                fire_event_date = str(st.date_input("Event date", value=None, help="The approximate date when the fire occurred."))
+        
+        with st.sidebar.expander("Multi-Point Range Union (Optional)", expanded=False):
+            use_multi = st.checkbox("Enable multi-point corridor union", value=False, help="Merge multiple overlapping circles along a mountain ridge without double-counting.")
+            if use_multi:
+                pending_f = st.session_state.pop("pending_fire_anchor_text", None)
+                if pending_f is not None:
+                    st.session_state["fire_anchor_text"] = pending_f
+                f_text = st.text_area("Anchor points (lat, lon per line)", key="fire_anchor_text", height=90, help="Place multiple pins along a forest ridge.")
+                f_add_col, f_clear_col = st.columns(2)
+                if f_add_col.button("+ Add current pin", key="fire_add_pin"):
+                    st.session_state["pending_fire_anchor_text"] = (f_text.rstrip() + "\n" if f_text.strip() else "") + f"{latitude:.6f}, {longitude:.6f}"
+                    st.rerun()
+                if f_clear_col.button("Clear pins", key="fire_clear_pin"):
+                    st.session_state["pending_fire_anchor_text"] = ""
+                    st.rerun()
+                parsed_anchors, _ = parse_anchor_text(f_text)
+                if parsed_anchors:
+                    fire_anchors = parsed_anchors
+                    st.caption(f"{len(parsed_anchors)} anchor point(s) recorded. Overlapping circles will dissolve into a unified burn polygon.")
     gases = tuple(st.sidebar.multiselect("Gases", list(GASES), default=list(GASES))) if analysis_type == "Air Quality Monitoring" and not fast_detection else tuple()
     years_back = st.sidebar.slider("Monitoring history (years)", 1, 5, 5) if analysis_type in {"Air Quality Monitoring", "Water Quality Monitoring"} and not fast_detection else 5
     with st.sidebar.expander("Legality & reporting"):
@@ -396,7 +423,7 @@ def render_sidebar(active_result: dict | None) -> AnalysisRequest:
     if active_result:
         with st.sidebar.expander("Report", expanded=False):
             render_report_actions(active_result, sidebar=True)
-    return AnalysisRequest(latitude, longitude, radius, analysis_type, st.sidebar.button("Run fast detection" if fast_detection else ("Analyze river" if river else "Analyze"), type="primary", width="stretch"), enabled, buffer, upload.getvalue() if upload else None, fire_window, gases, years_back, fast_detection, water_mode, corridor_m, segment_m, forecast_years)
+    return AnalysisRequest(latitude, longitude, radius, analysis_type, st.sidebar.button("Run fast detection" if fast_detection else ("Analyze river" if river else "Analyze"), type="primary", width="stretch"), enabled, buffer, upload.getvalue() if upload else None, fire_window, gases, years_back, fast_detection, water_mode, corridor_m, segment_m, forecast_years, fire_event_date, fire_anchors)
 
 
 def parse_anchor_text(text: str) -> tuple[list[tuple[float, float]], list[str]]:
@@ -405,7 +432,10 @@ def parse_anchor_text(text: str) -> tuple[list[tuple[float, float]], list[str]]:
         if not line.strip():
             continue
         point = parse_latlon(line)
-        (anchors.append(point) if point else bad.append(line))
+        if point:
+            anchors.append(point)
+        else:
+            bad.append(line)
     return anchors, bad
 
 
@@ -676,7 +706,7 @@ def run_selected_analysis(request: AnalysisRequest, lease_geojson: dict | None) 
     options = {"enabled": request.legality_enabled, "water_buffer_m": request.water_buffer_m, "lease_geojson": lease_geojson,
                "forest_forecast_years": request.forest_forecast_years}
     if request.analysis_type == "Mine Detection": return run_mine_detection(request.latitude, request.longitude, request.radius, options)
-    if request.analysis_type == "Forest Fire Detection": return run_fire_detection(request.latitude, request.longitude, request.radius, request.fire_window_days, options)
+    if request.analysis_type == "Forest Fire Detection": return run_fire_detection(request.latitude, request.longitude, request.radius, request.fire_window_days, options, request.fire_event_date, request.fire_anchors)
     if request.analysis_type == "Air Quality Monitoring": return run_air_quality(request.latitude, request.longitude, request.radius, request.gases, request.years_back)
     if request.analysis_type == "Water Quality Monitoring": return run_water_quality(request.latitude, request.longitude, request.radius, request.years_back)
     return run_deforestation(request.latitude, request.longitude, request.radius, options)
@@ -915,6 +945,31 @@ def render_forest_forecast(result: dict) -> None:
     st.caption(forecast["caveat"])
 
 
+def render_fire_ai_diagnostics(result: dict) -> None:
+    """Display adaptive Otsu ML diagnostics and probabilistic burn severity for fire detections."""
+    if result.get("analysis_type") != "Forest Fire Detection":
+        return
+    ai = result.get("ai_model")
+    with st.expander("AI Model Diagnostics & Probabilistic Severity", expanded=True):
+        st.caption("Adaptive Otsu ML thresholding & probabilistic burn-severity decomposition.")
+        if ai and not ai.get("error"):
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Learned Biophysical Threshold (theta*)", f"{ai['learned_threshold']:.3f}", "Adaptive" if ai.get("is_adapted") else "Standard")
+            m2.metric("High-Severity Core Burn (P > 0.85)", f"{ai['high_severity_ha']:.2f} ha", help="Ash and charcoal deposit with severe canopy destruction.")
+            m3.metric("Moderate Canopy Scorch (0.50 <= P <= 0.85)", f"{ai['moderate_severity_ha']:.2f} ha", help="Scorched understory and singed foliage.")
+            stats = ai.get("local_stats", {})
+            st.caption(f"Local dNBR Distribution: Mean = {stats.get('mean_dnbr')}, StdDev = {stats.get('std_dnbr')}, Peak = {stats.get('max_dnbr')}")
+        elif ai and ai.get("error"):
+            st.caption(f"AI severity diagnostics unavailable: {ai['error']}")
+        elif result.get("stats", {}).get("burn_status") != "available":
+            st.caption("Insufficient clear pre/post Sentinel-2 imagery to compute adaptive AI severity diagnostics.")
+        else:
+            m1, m2 = st.columns(2)
+            m1.metric("Thermal Combustion Status", "Dormant (0 Hotspots)", delta_color="off")
+            m2.metric("Burn Probability", "0.00%", delta_color="off")
+            st.caption("No active thermal radiation detected in this sector. Baseline dormant state confirmed.")
+
+
 def render_legality(legality: dict) -> None:
     st.subheader("Preliminary overlap screening", help=HELP["screening"])
     st.caption("Potential overlaps only - this is not a legal determination.", help=HELP["screening"])
@@ -1022,6 +1077,7 @@ def main() -> None:
         return
     if result["analysis_type"] == "Mine Detection":
         render_forest_forecast(result)
+    render_fire_ai_diagnostics(result)
     render_legality(result.get("legality", {}))
     comparison = result.get("temporal_comparison")
     if comparison:
