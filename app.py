@@ -974,27 +974,27 @@ def render_forest_forecast(result: dict) -> None:
 
 
 def render_fire_ai_diagnostics(result: dict) -> None:
-    """Display adaptive Otsu ML diagnostics and probabilistic burn severity for fire detections."""
+    """Display adaptive burn severity and threshold diagnostics for fire detections."""
     if result.get("analysis_type") != "Forest Fire Detection":
         return
     ai = result.get("ai_model")
-    with st.expander("AI Model Diagnostics & Probabilistic Severity", expanded=True):
-        st.caption("Adaptive Otsu ML thresholding & probabilistic burn-severity decomposition.")
+    with st.expander("Adaptive Burn Severity & Threshold Diagnostics", expanded=True):
+        st.caption("Adaptive dNBR thresholding & multi-severity burn breakdown.")
         if ai and not ai.get("error"):
             m1, m2, m3 = st.columns(3)
-            m1.metric("Learned Biophysical Threshold (theta*)", f"{ai['learned_threshold']:.3f}", "Adaptive" if ai.get("is_adapted") else "Standard")
-            m2.metric("High-Severity Core Burn (P > 0.85)", f"{ai['high_severity_ha']:.2f} ha", help="Ash and charcoal deposit with severe canopy destruction.")
-            m3.metric("Moderate Canopy Scorch (0.50 <= P <= 0.85)", f"{ai['moderate_severity_ha']:.2f} ha", help="Scorched understory and singed foliage.")
+            m1.metric("Adaptive dNBR Threshold (theta*)", f"{ai['learned_threshold']:.3f}", "Adaptive" if ai.get("is_adapted") else "Standard")
+            m2.metric("High-Severity Core Burn", f"{ai['high_severity_ha']:.2f} ha", help="Ash and charcoal deposit with severe canopy destruction.")
+            m3.metric("Moderate Canopy Scorch", f"{ai['moderate_severity_ha']:.2f} ha", help="Scorched understory and singed foliage.")
             stats = ai.get("local_stats", {})
             st.caption(f"Local dNBR Distribution: Mean = {stats.get('mean_dnbr')}, StdDev = {stats.get('std_dnbr')}, Peak = {stats.get('max_dnbr')}")
         elif ai and ai.get("error"):
-            st.caption(f"AI severity diagnostics unavailable: {ai['error']}")
+            st.caption(f"Burn severity diagnostics unavailable: {ai['error']}")
         elif result.get("stats", {}).get("burn_status") != "available":
-            st.caption("Insufficient clear pre/post Sentinel-2 imagery to compute adaptive AI severity diagnostics.")
+            st.caption("Insufficient clear pre/post Sentinel-2 imagery to compute adaptive burn severity diagnostics.")
         else:
             m1, m2 = st.columns(2)
             m1.metric("Thermal Combustion Status", "Dormant (0 Hotspots)", delta_color="off")
-            m2.metric("Burn Probability", "0.00%", delta_color="off")
+            m2.metric("Active Burned Area", "0.00 ha", delta_color="off")
             st.caption("No active thermal radiation detected in this sector. Baseline dormant state confirmed.")
 
 
